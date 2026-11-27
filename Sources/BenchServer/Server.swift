@@ -9,7 +9,7 @@ import NIOCore
 
 public enum LnxbenchdVersion {
     /// YYYY.MM.DD, with -2, -3 for later releases the same day.
-    public static let string = "2026.11.27-2"
+    public static let string = "2026.11.27-3"
 }
 
 /// The companion server: `wss://<host>/ws` as Workbench on a Mac serves
