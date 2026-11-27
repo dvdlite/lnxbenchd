@@ -47,11 +47,16 @@ listen = "127.0.0.1:48800"
 # tmux_socket = "lnxbenchd"
 
 # The projects Workbench may see. Nothing outside these is offered.
-# `lnxbenchd project add <folder>` and `lnxbenchd project remove <folder or name>`
-# edit these blocks; a running lnxbenchd picks up changes within seconds.
-[[project]]
-path = "~/src/myapp"
-
-[[project]]
-path = "~/src/website"
-name = "Website"
+# The usual way to add one is from Workbench on the Mac (0.10.2 or later):
+# the + next to this host's Projects heading browses this host's folders,
+# and lnxbenchd writes the choice here. `lnxbenchd project add <folder>` and
+# `lnxbenchd project remove <folder or name>` do the same from a shell, and
+# you can edit these blocks by hand. A running lnxbenchd picks up changes
+# within seconds. Each one looks like:
+#
+# [[project]]
+# path = "~/src/myapp"
+#
+# [[project]]
+# path = "~/src/website"
+# name = "Website"           # what Workbench shows; defaults to the folder name

@@ -26,8 +26,10 @@ public enum Doctor {
             "state folder", attributes == nil || mode == "700",
             attributes == nil ? "\(config.stateDirectory.path) (made on first use)" : "\(config.stateDirectory.path), mode \(mode ?? "?")")
         add(
-            "projects", !config.projects.isEmpty,
-            config.projects.isEmpty ? "none: lnxbenchd project add <folder>" : "\(config.projects.count)"
+            "projects", true,
+            config.projects.isEmpty
+                ? "none yet: add one from Workbench on the Mac, or with lnxbenchd project add <folder>"
+                : "\(config.projects.count)"
         )
         for project in config.projects {
             var folder: ObjCBool = false

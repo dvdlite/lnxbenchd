@@ -86,19 +86,24 @@ lnxbenchd dashboard counts            # what the iPhone's lock screen dashboard 
 lnxbenchd doctor                      # checks this host: config, git, tmux, claude, ImageMagick
 lnxbenchd devices                     # who is paired
 lnxbenchd revoke my-mac               # unpair; its connection drops within seconds
+```
+
+In Workbench on the Mac, open the window for adding another Mac and paste
+the link. Then add projects from there: the **+** next to the host's
+Projects heading opens "Add a Project on <host>", which browses the host's
+folders. Pick one and choose Add This Folder.
+
+Projects can also be managed from a shell on the host, or by editing
+`config.toml` (the `[[project]]` blocks in `config.example.toml`); a running
+lnxbenchd picks up project changes within seconds either way:
+
+```sh
 lnxbenchd project add ~/src/app       # offer a folder to Workbench (--name to rename it)
 lnxbenchd project remove app          # by path or name; the folder is left alone
 lnxbenchd project                     # list them
 ```
 
-Projects live in `config.toml`; `lnxbenchd project` edits that file and keeps
-the rest of it as written, and a running lnxbenchd picks up project changes
-within seconds. Workbench 0.10.2 and later can also add one from the Mac:
-its folder picker browses this host's folders, and lnxbenchd writes the choice
-to `config.toml` the same way. Other settings need a restart.
-
-In Workbench on the Mac, open the window for adding another Mac and paste
-the link.
+Other settings in `config.toml` need a restart.
 
 ## Building
 

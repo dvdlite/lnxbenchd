@@ -25,8 +25,10 @@ For coding agents working in or with this repo. Two jobs, two guides:
   notifications go through Workbench's public relay (sealed; the lock
   screen dashboard isn't, see `config.example.toml`). `push_relay = "off"`
   keeps everything on the host.
-- **Projects are scoped.** Only folders listed in `config.toml` are offered;
-  add the ones the person names, not their whole home folder.
+- **Projects are scoped.** Only folders listed in `config.toml` are offered.
+  The person normally adds them from Workbench on the Mac (`docs/setup.md`,
+  step 6); when you add them for them, use `lnxbenchd project add`, and only
+  the folders they name, never their whole home folder.
 - **Don't disturb running agents.** lnxbenchd's tabs live on its own tmux
   server (`tmux -L lnxbenchd`). Never touch the user's default tmux server,
   and don't kill lnxbenchd's tabs; a restart of lnxbenchd leaves them

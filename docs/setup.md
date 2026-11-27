@@ -15,8 +15,9 @@ for someone: read `AGENTS.md` first.
   in front of lnxbenchd (step 3). The Workbench apps only connect over
   `wss://` and check the certificate normally; self-signed certificates and
   plain `ws://` don't work (D-005).
-- **Workbench** on the Mac (0.10.2 or later for adding projects from the
-  Mac) and, optionally, the Workbench iPhone app.
+- **Workbench** on the Mac, 0.10.2 or later (earlier versions can't add
+  projects from the Mac; see step 6, From the host), and optionally the
+  Workbench iPhone app.
 - A network path from the Mac and phone to that name. Keep it private: a
   LAN, a tailnet, or an IP allowlist. A pairing token runs code as the host's
   user.
@@ -61,15 +62,15 @@ Set at least:
   `127.0.0.1:48800`.
 - `trusted_proxies`: the proxy's address(es) as lnxbenchd sees them, so logs
   and throttling see real client addresses.
-- One `[[project]]` per folder Workbench may see. Nothing else is offered.
-  `lnxbenchd project add <folder>` adds one later.
+
+Leave projects out for now: you'll add them from Workbench in step 6.
 
 Optional, with the reasons in `config.example.toml`: `name`, `push_relay`
 (phone notifications; `"off"` sends nothing out), `dashboard`,
 `claude_command`, `tmux_socket`, `state_dir`.
 
 Check: `lnxbenchd doctor`. Every line should be ✓ (ImageMagick may be ✗;
-it's optional). It checks the config, the state folder, each project, git,
+it's optional; "projects: none yet" is fine). It checks the config, the state folder, each project, git,
 a tmux round trip, `claude` from the login shell, and the code-color
 grammars.
 
@@ -148,11 +149,38 @@ It prints a `bench://pair?host=…&token=…` link. **That link is the
 device's credential**: copy it straight into Workbench on the Mac (the
 window for adding another Mac), and don't paste it anywhere else.
 
-Check: the host shows up in Workbench's sidebar with its projects, and
+Check: the host shows up in Workbench's sidebar (with no projects yet), and
 `lnxbenchd devices` lists `my-mac`. The journal logs `device=my-mac
 connected`.
 
-## 6. Pair the iPhone (optional)
+## 6. Add projects
+
+Workbench only sees the folders you add as projects; nothing else on the
+host is offered.
+
+**From Workbench on the Mac** (the usual way): in the sidebar, click the
+**+** next to the host's Projects heading. "Add a Project on <host>" browses
+the host's folders (or type a path); pick one and click **Add This Folder**.
+lnxbenchd checks it's a folder, writes it to `config.toml`, and the project
+appears right away. To remove one, use `lnxbenchd project remove` below.
+
+**From the host** (scripts, older Workbench versions, or removing):
+
+```sh
+lnxbenchd project add ~/src/app          # --name "App" to show another name
+lnxbenchd project remove app             # by path or name; the folder is left alone
+lnxbenchd project                        # list them
+```
+
+Or edit the `[[project]]` blocks in `~/.config/lnxbenchd/config.toml` by
+hand (the format is in `config.example.toml`). Both keep the rest of the
+file as written, and a running lnxbenchd picks up project changes within a
+few seconds; no restart needed.
+
+Check: the project shows in Workbench's sidebar under the host, and
+`lnxbenchd project` lists it.
+
+## 7. Pair the iPhone (optional)
 
 ```sh
 lnxbenchd pair --device iphone --qr
@@ -167,7 +195,7 @@ lnxbenchd notify-test
 
 Check: the test notification arrives.
 
-## 7. Use it
+## 8. Use it
 
 Start a Claude Code agent from Workbench on one of the projects. You can
 watch it in its terminal too: `tmux -L lnxbenchd ls`, then
