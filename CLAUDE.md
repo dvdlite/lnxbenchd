@@ -49,6 +49,6 @@ Never commit in the upstream checkout.
 
 - **Never print secrets:** pairing tokens, `.env` values, API keys, not even partially. `lnxbenchd pair` prints a link because that is its job; run it only when asked, and never put a link in git, logs or docs.
 - **Don't disturb real agents.** For tests use a separate `HOME`/`CLAUDE_CONFIG_DIR` or throwaway projects, never live sessions in `~/.claude/projects`. Starting real Claude agents costs plan usage, so keep test runs short and say when you do it.
-- **Upstream code:** MIT. Keep the copyright and licence notice with copied files (`LICENSE-workbench` and headers), and record every copy in `UPSTREAM.md`. Mark each local change in copied files with a `// lnxbenchd:` comment. Linux fixes may go upstream as pull requests, but nothing may depend on them.
+- **Upstream code:** MIT. Keep the copyright and licence notice with copied files (`Licenses/workbench.txt` and headers), and record every copy in `UPSTREAM.md`. Mark each local change in copied files with a `// lnxbenchd:` comment. Linux fixes may go upstream as pull requests, but nothing may depend on them.
 - **Licences:** anything new that lnxbenchd builds in goes in README → Acknowledgements and `Licenses/` (`make licenses` for Swift packages).
 - **Decisions:** settled ones are in `docs/decisions.md`; ask the maintainer before settling an open one, and record the answer there.

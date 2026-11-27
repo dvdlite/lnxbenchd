@@ -1,7 +1,7 @@
 // The finding and setting parts ported from upstream Workbench's
 // Bench/Model/ProjectIcons.swift and the PNG step of
 // Bench/Companion/CompanionSnapshots.swift (MIT, © 2026 Matt Birchler;
-// LICENSE-workbench), at a8a4038. Changes: an actor instead of an
+// Licenses/workbench.txt), at a8a4038. Changes: an actor instead of an
 // observable class, no AppKit (image sizes read from file headers, PNGs
 // made with ImageMagick), files replaced go to the freedesktop trash
 // instead of the macOS one, and icons are looked for again every few

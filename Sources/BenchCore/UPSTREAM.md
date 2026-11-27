@@ -2,7 +2,7 @@
 
 BenchCore is a copy of the platform-independent core of upstream Workbench's
 `BenchKit` package, built for Linux. Upstream is MIT-licensed, © 2026 Matt
-Birchler; the licence is in `LICENSE-workbench` at the repo root. Upstream's
+Birchler; the licence is in `Licenses/workbench.txt`. Upstream's
 files carry no per-file headers.
 
 - Upstream: https://github.com/mattbirchler/workbench

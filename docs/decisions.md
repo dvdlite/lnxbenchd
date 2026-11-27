@@ -15,7 +15,7 @@ Swift, because following upstream is the long-term cost.
 
 ## D-002 Licence and publishing — DECIDED: MIT (2026-11-25), public (2026-11-26)
 MIT (`LICENSE.md`), compatible with the MIT upstream code it carries, which
-keeps its own notice (`LICENSE-workbench`). Published as lnxbenchd (D-009).
+keeps its own notice (`LICENSE-workbench`, since moved to `Licenses/workbench.txt`). Published as lnxbenchd (D-009).
 
 ## D-003 No changes to the Workbench apps — DECIDED 2026-11-25
 Everything lives server-side so the stock Mac and iPhone apps work unchanged;

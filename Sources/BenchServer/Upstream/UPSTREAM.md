@@ -3,7 +3,7 @@
 These files come from upstream Workbench's Mac app (`Bench/`), not from
 BenchKit, at the same commit as `Sources/BenchCore`
 (db777adb37e8e2e8cde11c707a8f9ab95a219e5b). MIT, © 2026 Matt Birchler; see
-`LICENSE-workbench`. They live in BenchServer, not BenchCore, so the copies
+`Licenses/workbench.txt`. They live in BenchServer, not BenchCore, so the copies
 keep upstream's internal access.
 
 | File | From | Changes |

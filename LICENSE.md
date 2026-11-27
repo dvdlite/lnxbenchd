@@ -24,4 +24,4 @@ SOFTWARE.
 
 `Sources/BenchCore/` and `Tests/BenchCoreTests/` contain code copied from
 [Workbench](https://github.com/mattbirchler/workbench), Copyright (c) 2026
-Matt Birchler, also under the MIT License; see `LICENSE-workbench`.
+Matt Birchler, also under the MIT License; see `Licenses/workbench.txt`.

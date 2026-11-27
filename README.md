@@ -203,10 +203,10 @@ lnxbenchd is MIT, see `LICENSE.md`.
 ### Acknowledgements
 
 lnxbenchd is built on other people's work. Their licences are in this
-repository; a copy of lnxbenchd should go out with `LICENSE.md`,
-`LICENSE-workbench` and the `Licenses/` folder.
+repository; a copy of lnxbenchd should go out with `LICENSE.md` and
+the `Licenses/` folder.
 
-**Workbench**, © 2026 Matt Birchler, MIT (`LICENSE-workbench`). lnxbenchd speaks
+**Workbench**, © 2026 Matt Birchler, MIT (`Licenses/workbench.txt`). lnxbenchd speaks
 its companion protocol and carries copies of its code: `Sources/BenchCore`
 and `Tests/BenchCoreTests` (from BenchKit), `Sources/BenchServer/Upstream`
 and `Tests/BenchServerTests/Upstream` (from the Mac app: terminal drivers,

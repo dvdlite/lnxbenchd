@@ -1,5 +1,5 @@
 // Ported from upstream Workbench's Bench/Views/SyntaxColors.swift (MIT,
-// © 2026 Matt Birchler; LICENSE-workbench), at a8a4038: the parts that find
+// © 2026 Matt Birchler; Licenses/workbench.txt), at a8a4038: the parts that find
 // what to color, without AppKit. Changes: an actor instead of a serial
 // queue; lnxbenchd's `CodeLanguage` table instead of CodeEditLanguages; no
 // drawing (clients color by `CodeKind`). See Sources/BenchServer/Upstream/UPSTREAM.md.
