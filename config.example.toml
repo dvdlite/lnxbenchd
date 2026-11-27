@@ -42,6 +42,12 @@ listen = "127.0.0.1:48800"
 # lnxbenchd follows changes; `lnxbenchd dashboard <level>` sets it.
 # dashboard = "counts"
 
+# When Claude Code asks whether to trust a new tab's project folder, the app
+# shows the question. Set this to say yes for you instead, for the project's
+# own folder only. Only where every project here is your own code: a project's
+# settings and hooks can run commands. Off by default.
+# trust_project_folders = false
+
 # lnxbenchd's own tmux server (tmux -L <name>), where agents run. Attach to one
 # with: tmux -L lnxbenchd attach -t bench-<session id>
 # tmux_socket = "lnxbenchd"

@@ -73,7 +73,7 @@ public struct Server: Sendable {
         devices = DeviceStore(stateDirectory: config.stateDirectory)
         sessions = Sessions(
             stateDirectory: config.stateDirectory, tmuxSocket: config.tmuxSocket, claudeCommand: config.claudeCommand,
-            claudeHome: config.claudeConfigDirectory)
+            claudeHome: config.claudeConfigDirectory, trustsProjectFolders: config.trustProjectFolders)
         repos = Repos(stateDirectory: config.stateDirectory)
         projects = Projects(
             config.projects, sessions: sessions, worktrees: WorktreeStore(stateDirectory: config.stateDirectory), repos: repos,
@@ -253,6 +253,7 @@ public struct Server: Sendable {
     public func followAgents(every interval: Duration = .seconds(1)) async {
         let logger = logger
         await notifier.setLog { logger.info("\($0)") }
+        await sessions.setLog { logger.info("\($0)") }
         while !Task.isCancelled {
             let snapshot = await projects.snapshot()
             await notifier.check(snapshot)

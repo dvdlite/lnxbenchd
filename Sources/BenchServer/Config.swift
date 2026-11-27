@@ -32,6 +32,9 @@ public struct Config: Sendable, Equatable {
     public var pushRelay: URL?
     /// How much the phone's lock screen dashboard shows.
     public var dashboard: DashboardLevel
+    /// Say yes for you when Claude Code asks whether to trust a project's
+    /// folder in a new tab (D-016). Off: the app shows the question.
+    public var trustProjectFolders: Bool
 
     public struct ProjectConfig: Sendable, Equatable {
         /// Absolute, with `~` expanded.
@@ -53,7 +56,7 @@ public struct Config: Sendable, Equatable {
         trustedProxies: [String] = [], stateDirectory: URL, projects: [ProjectConfig] = [],
         claudeCommand: String = "claude", tmuxSocket: String = Config.defaultTmuxSocket,
         claudeConfigDirectory: URL = Config.defaultClaudeConfigDirectory, pushRelay: URL? = nil,
-        dashboard: DashboardLevel = .counts
+        dashboard: DashboardLevel = .counts, trustProjectFolders: Bool = false
     ) {
         self.name = name
         self.publicHost = publicHost
@@ -67,6 +70,7 @@ public struct Config: Sendable, Equatable {
         self.claudeConfigDirectory = claudeConfigDirectory
         self.pushRelay = pushRelay
         self.dashboard = dashboard
+        self.trustProjectFolders = trustProjectFolders
     }
 }
 
@@ -163,7 +167,8 @@ extension Config {
             claudeConfigDirectory: file.claude_config_dir.map { URL(fileURLWithPath: Paths.expand($0), isDirectory: true) }
                 ?? defaultClaudeConfigDirectory,
             pushRelay: relay,
-            dashboard: dashboard
+            dashboard: dashboard,
+            trustProjectFolders: file.trust_project_folders ?? false
         )
     }
 
@@ -189,6 +194,7 @@ extension Config {
         var claude_config_dir: String?
         var push_relay: String?
         var dashboard: String?
+        var trust_project_folders: Bool?
         var project: [Project]?
 
         struct Project: Decodable {

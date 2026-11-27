@@ -41,7 +41,7 @@ import Testing
         }
     }
 
-    func fixture() throws -> Fixture {
+    func fixture(trustsProjectFolders: Bool = false) throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lnxbenchd-sessions-\(UUID().uuidString)")
         let project = root.appendingPathComponent("proj")
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
@@ -50,13 +50,13 @@ import Testing
             stateDirectory: root.appendingPathComponent("state"),
             tmuxSocket: "lnxbenchd-test-\(UUID().uuidString.prefix(8))",
             claudeCommand: "python3 \(shellQuote(Self.fake))",
-            claudeHome: root.appendingPathComponent("claude"))
+            claudeHome: root.appendingPathComponent("claude"), trustsProjectFolders: trustsProjectFolders)
         return Fixture(sessions: sessions, project: project, root: root)
     }
 
     /// Runs `body`, then ends the test's tmux server and removes its files.
-    func withFixture(_ body: (Fixture) async throws -> Void) async throws {
-        let f = try fixture()
+    func withFixture(trustsProjectFolders: Bool = false, _ body: (Fixture) async throws -> Void) async throws {
+        let f = try fixture(trustsProjectFolders: trustsProjectFolders)
         do {
             try await body(f)
         } catch {
@@ -64,6 +64,50 @@ import Testing
             throw error
         }
         await f.finish()
+    }
+
+    /// What the fake was told before it started, from its startup picker.
+    func startupAnswer(_ f: Fixture) -> String? {
+        try? String(contentsOf: f.project.appendingPathComponent(".fake-startup-answer"), encoding: .utf8)
+    }
+
+    @Test func theTrustQuestionIsACard() async throws {
+        try await withFixture { f in
+            try "trust".write(to: f.project.appendingPathComponent(".fake-startup"), atomically: true, encoding: .utf8)
+            let id = try await f.sessions.start(projectPath: f.project.path, prompt: nil)
+            let asking = try await f.waitFor(id, "the trust question") { $0.questions != nil }
+            #expect(asking.activity == .waiting)
+            #expect(asking.questions?.first?.question == "Do you trust the files in \(Paths.abbreviatingHome(f.project.path))?")
+            #expect(asking.replyProblem == "Claude Code is asking whether to trust this folder. Answer that first.")
+            #expect(await f.sessions.answerQuestions([CompanionAnswer(selected: [0])], in: id) == nil)
+            _ = try await f.waitFor(id, "Claude to be ready") { $0.canReply }
+            #expect(startupAnswer(f) == "Yes, I trust this folder")
+        }
+    }
+
+    @Test func aStartupPickerItDoesNotKnowIsACardToo() async throws {
+        try await withFixture { f in
+            try "other".write(to: f.project.appendingPathComponent(".fake-startup"), atomically: true, encoding: .utf8)
+            let id = try await f.sessions.start(projectPath: f.project.path, prompt: nil)
+            let asking = try await f.waitFor(id, "the picker") { $0.questions != nil }
+            let question = try #require(asking.questions?.first)
+            #expect(question.question == "Pick a colour for the fake\n\nIt only asks once.")
+            #expect(question.options.map(\.label) == ["Red", "Green", "Blue"])
+            #expect(question.options.map(\.description) == ["Warm", nil, "Cool"])
+            #expect(asking.replyProblem == "Claude Code is asking a question in its terminal. Answer that first.")
+            #expect(await f.sessions.answerQuestions([CompanionAnswer(selected: [2])], in: id) == nil)
+            _ = try await f.waitFor(id, "Claude to be ready") { $0.canReply }
+            #expect(startupAnswer(f) == "3. Blue")
+        }
+    }
+
+    @Test func trustProjectFoldersSaysYesForYou() async throws {
+        try await withFixture(trustsProjectFolders: true) { f in
+            try "trust".write(to: f.project.appendingPathComponent(".fake-startup"), atomically: true, encoding: .utf8)
+            let id = try await f.sessions.start(projectPath: f.project.path, prompt: nil)
+            _ = try await f.waitFor(id, "Claude to be ready") { $0.canReply }
+            #expect(startupAnswer(f) == "Yes, I trust this folder")
+        }
     }
 
     @Test func aTabStartsWithItsPromptAndFinishes() async throws {

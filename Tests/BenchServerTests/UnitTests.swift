@@ -27,6 +27,8 @@ struct ConfigTests {
         #expect(config.trustedProxies == ["10.0.0.1"])
         #expect(config.stateDirectory.path == "/var/tmp/lnxbenchd-test")
         #expect(config.projects == [.init(path: "/srv/app", name: "App"), .init(path: "/srv/other", name: nil)])
+        #expect(!config.trustProjectFolders)
+        #expect(try Config.parse(Data("trust_project_folders = true".utf8)).trustProjectFolders)
     }
 
     @Test func defaultsToLocalhostOnly() throws {

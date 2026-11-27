@@ -140,3 +140,18 @@ lnxbenchd offers `projectMenu` when it knows its config file, as it does
 - **Send Notifications to iPhone:** per project (D-014).
 - **Claude Account** isn't shown: lnxbenchd uses the one account its user
   is signed in with.
+
+## D-016 Questions before Claude Code starts, and trusting project folders — DECIDED 2026-11-27
+Claude Code asks some things in its terminal before any hook runs, most
+often whether to trust a new folder. Upstream's driver reads the trust
+question; lnxbenchd also reads any other picker shown then (cursor `❯`,
+"Enter to …" at the bottom), so the app gets a question card instead of
+only a pointer to the terminal. If a tab still can't be read, its message
+keeps the `tmux attach` command for as long as the tab is there.
+
+`trust_project_folders` (off by default) answers the trust question with
+yes for you, and only when it names the folder the tab was started in. It
+answers on screen as you would, rather than writing Claude Code's own
+`~/.claude.json`, which Claude Code rewrites while it runs. It's for hosts
+where every configured project is your own code: a trusted folder's
+settings and hooks can run commands. Without it, the card asks.

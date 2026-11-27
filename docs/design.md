@@ -124,6 +124,11 @@ That is code execution as the host's user: **treat a token like an SSH key**.
 - **Keys sent too early are lost.** A hook can report a picker before Claude
   Code has drawn it, and keys sent then vanish. lnxbenchd waits for the
   picker on screen (permissions) or repeats the move (trust prompt).
+- **Claude Code asks things before any hook runs.** The trust question, and
+  now and then a new one after an update. lnxbenchd knows the trust question
+  by its words (upstream's driver) and reads any other `❯` picker that ends in
+  "Enter to …" off the screen, so the app gets a question card either way.
+  If neither matches, the tab keeps showing the `tmux attach` command.
 - **Not every picker is numbered.** Some confirmations are `❯ No / Yes`,
   starting on No, so Return answers No. Allow moves to Yes, checks the
   screen, then presses Return.

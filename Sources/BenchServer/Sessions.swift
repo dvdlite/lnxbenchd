@@ -63,12 +63,19 @@ public actor Sessions {
     var keyPause: Duration = .milliseconds(250)
     /// How long after starting a tab still counts as starting.
     static let startingFor: TimeInterval = 15
+    /// Says yes for you when Claude Code asks whether to trust a tab's
+    /// project folder (`trust_project_folders`, D-016).
+    nonisolated let trustsProjectFolders: Bool
+    /// Tabs whose trust question was answered for you, so it's done once.
+    private var trusted: Set<UUID> = []
+    private var log: (@Sendable (String) -> Void)?
 
     public init(
         stateDirectory: URL, tmuxSocket: String, claudeCommand: String,
-        claudeHome: URL = Config.defaultClaudeConfigDirectory
+        claudeHome: URL = Config.defaultClaudeConfigDirectory, trustsProjectFolders: Bool = false
     ) {
         tmux = Tmux(socket: tmuxSocket)
+        self.trustsProjectFolders = trustsProjectFolders
         self.claudeCommand = claudeCommand
         self.claudeHome = claudeHome
         sessionsFolder = stateDirectory.appendingPathComponent("claude-sessions")
@@ -125,6 +132,41 @@ public actor Sessions {
         }
         live = fresh
         usageReader.keep(paths: transcripts)
+        trusted.formIntersection(live.keys)
+        if trustsProjectFolders { trustProjectFolders() }
+    }
+
+    func setLog(_ log: @escaping @Sendable (String) -> Void) { self.log = log }
+
+    /// Answers Claude Code's trust question with yes, once per tab, and
+    /// only when it asks about the folder the tab was started in.
+    private func trustProjectFolders() {
+        for (id, tab) in live where !trusted.contains(id) {
+            guard !tab.isRunning, let screen = tab.screen, let folder = driver.trustFolder(in: screen),
+                Self.isSameFolder(folder, tab.tab.projectPath), let prompt = driver.startupPrompt(in: screen)
+            else { continue }
+            trusted.insert(id)
+            Task { await self.trust(id, prompt: prompt) }
+        }
+    }
+
+    private func trust(_ id: UUID, prompt: StartupPrompt) async {
+        let path = live[id]?.tab.projectPath ?? "?"
+        // The driver's options are yes first.
+        if let problem = await answerStartup([CompanionAnswer(selected: [0])], prompt: prompt, in: id) {
+            log?("couldn't trust \(path) for a new tab: \(problem)")
+        } else {
+            log?("trusted \(path) for a new tab (trust_project_folders)")
+        }
+    }
+
+    /// The same folder, however it's written: `~`, a trailing slash, symlinks.
+    static func isSameFolder(_ a: String, _ b: String) -> Bool {
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        func clean(_ path: String) -> String {
+            URL(fileURLWithPath: Paths.expand(path)).standardizedFileURL.resolvingSymlinksInPath().path
+        }
+        return clean(a) == clean(b)
     }
 
     /// The tabs in a project folder, as the sidebar shows them, oldest first.
@@ -229,10 +271,11 @@ public actor Sessions {
     }
 
     /// A question asked in the terminal before the session starts (trust
-    /// this folder?), read off the screen since no hook has run yet.
+    /// this folder?), read off the screen since no hook has run yet. One
+    /// the driver doesn't know is still offered, read as a plain picker.
     func startupPrompt(_ tab: Live) -> StartupPrompt? {
         guard !tab.isRunning, let screen = tab.screen else { return nil }
-        return driver.startupPrompt(in: screen)
+        return driver.startupPrompt(in: screen) ?? StartupPicker.prompt(in: screen)
     }
 
     /// Claude Code's plan picker, read off the screen while the hooks say
@@ -253,7 +296,10 @@ public actor Sessions {
             if isStarting(tab) || inFront {
                 return "Claude is starting, or waiting on a question in its terminal. \(attachHint(tab.tab.id))"
             }
-            return "Claude isn't running in this tab."
+            // The tab runs `exec claude`, so while it's there, Claude is
+            // still starting or something in the terminal holds it up. The
+            // way in stays on show for as long as that lasts.
+            return "Claude hasn't started yet. Something in its terminal may be waiting for you. \(attachHint(tab.tab.id))"
         }
         if tab.details?.state == .waiting {
             if tab.details?.isAllowOrDeny == true { return "Claude is asking for permission. Allow or deny it first." }

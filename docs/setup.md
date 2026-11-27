@@ -69,7 +69,8 @@ Leave projects out for now: you'll add them from Workbench in step 6.
 
 Optional, with the reasons in `config.example.toml`: `name`, `push_relay`
 (phone notifications; `"off"` sends nothing out), `dashboard`,
-`claude_command`, `tmux_socket`, `state_dir`.
+`trust_project_folders` (say yes to Claude Code's "trust this folder?" for
+you), `claude_command`, `tmux_socket`, `state_dir`.
 
 Check: `lnxbenchd doctor`. Every line should be ✓ (ImageMagick may be ✗;
 it's optional; "projects: none yet" is fine). It checks the config, the state folder, each project, git,
@@ -246,4 +247,5 @@ running through a restart; clients reconnect on their own.
 | Agents won't start, or start signed out | `lnxbenchd doctor` (claude from `bash -lic`); `claude_command` |
 | Open Shell in Workbench lands on another machine | it runs `ssh -t <public_host>`: point that name at the host itself, or add a `Host` alias in the Mac's ssh config |
 | No phone notifications | turned on in the phone app? `push_relay` not `"off"`? `lnxbenchd notify-test` |
+| A new tab stays "starting", or says something in its terminal is waiting | attach with the command it shows and look: a question Claude Code asks before it starts. Ones lnxbenchd can read come to the app as a question card; the trust question can be answered for you with `trust_project_folders` |
 | A command like `/usage` is refused | expected: it opens a full-screen panel in Claude Code; run it in the terminal (`tmux -L lnxbenchd attach`) |

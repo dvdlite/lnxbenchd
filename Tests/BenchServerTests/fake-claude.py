@@ -153,6 +153,59 @@ def handle(text):
         finish("You said: " + text)
 
 
+def startup_picker():
+    """A question before the session starts and before any hook, when the
+    folder has a `.fake-startup` file: "trust" draws Claude Code's trust
+    question, anything else a numbered picker it doesn't know. Up and Down
+    move, Return picks; the pick goes in `.fake-startup-answer`."""
+    try:
+        with open(".fake-startup") as f:
+            kind = f.read().strip()
+    except OSError:
+        return
+    if kind == "trust":
+        heading = [" Accessing workspace:", "", " " + os.getcwd(), "",
+                   " Quick safety check: Is this a project you created or one you trust?", "",
+                   " Claude Code'll be able to read, edit, and execute files here.", "", " Security guide", ""]
+        options = [("No, exit", None), ("Yes, I trust this folder", None)]
+    else:
+        heading = [" Pick a colour for the fake", "", " It only asks once.", ""]
+        options = [("1. Red", "Warm"), ("2. Green", None), ("3. Blue", "Cool")]
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    tty.setcbreak(fd)
+    cursor = 0
+    try:
+        while True:
+            out = "\033[2J\033[H" + "─" * 60 + "\r\n" + "\r\n".join(heading) + "\r\n"
+            for i, (label, description) in enumerate(options):
+                out += (" ❯ " if i == cursor else "   ") + label + "\r\n"
+                if description:
+                    out += "      " + description + "\r\n"
+            out += "\r\n Enter to confirm · Esc to cancel"
+            sys.stdout.write(out)
+            sys.stdout.flush()
+            key = os.read(fd, 1).decode(errors="replace")
+            rest = ""
+            if key == "\x1b":
+                while select.select([fd], [], [], 0.05)[0]:
+                    rest += os.read(fd, 1).decode(errors="replace")
+            if rest == "[B":
+                cursor = min(cursor + 1, len(options) - 1)
+            elif rest == "[A":
+                cursor = max(cursor - 1, 0)
+            elif key in "\r\n":
+                break
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+    with open(".fake-startup-answer", "w") as f:
+        f.write(options[cursor][0])
+    if options[cursor][0] == "No, exit":
+        sys.exit(0)
+    sys.stdout.write("\033[2J\033[H")
+
+
+startup_picker()
 # The title, and modified keys (Ctrl+Return) as their own sequences.
 sys.stdout.write("\033]0;✳ Claude Code\007\033[>4;1m\033[?2004h")
 source = "resume" if resume else "startup"
