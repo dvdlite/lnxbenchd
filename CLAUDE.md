@@ -2,7 +2,7 @@
 
 **lnxbenchd** is a headless Linux server for [Workbench](https://github.com/mattbirchler/workbench), Matt Birchler's Mac app for running Claude Code agents. Workbench can already show agents running on *another Mac*. lnxbenchd speaks that same remote protocol, so agents on **Linux hosts** show up in the stock Workbench on the Mac and in its iPhone app, next to remote Macs.
 
-Read `docs/design.md` before working: how Workbench works, how lnxbenchd copies it, the connections and the security model. Decisions are in `docs/decisions.md`. A local `CLAUDE.local.md` (not in git) may add a deployment's own hosts and notes; keep those out of this repo.
+Setting it up on a host for someone? Follow `docs/setup.md` with the rules in `AGENTS.md`. Changing the code? Read `docs/design.md` before working: how Workbench works, how lnxbenchd copies it, the connections and the security model. Decisions are in `docs/decisions.md`. A local `CLAUDE.local.md` (not in git) may add a deployment's own hosts and notes; keep those out of this repo.
 
 ## Ground rules
 

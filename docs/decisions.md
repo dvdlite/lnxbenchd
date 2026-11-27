@@ -76,3 +76,37 @@ deployment's hosts and status. For publishing it was renamed **lnxbenchd**
 and split: this repo holds only the code and generic docs, with a new
 history; deployments keep their notes elsewhere. Project ids still hash the
 old name (`Projects.id(for:)`), so the apps keep their places.
+
+## D-010 A token per device — DECIDED 2026-11-25
+Upstream's Mac has one shared bearer token for every paired device, and
+revoking means unpairing everyone. lnxbenchd gives each device its own token
+(`pair --device`), keeps only SHA-256 hashes (mode 600), compares in constant
+time, and `revoke` drops one device's connections within seconds. Failed
+hellos are throttled on every path, but a valid token always gets in (a
+throttled address only waits longer for its refusal), so a paired device is
+never locked out by someone else's guessing. The app notices none of this:
+it sends whatever token its link carried.
+
+## D-011 Notifications sealed only — DECIDED 2026-11-25
+Phone notifications go through Workbench's relay, which holds the iPhone
+app's push key. lnxbenchd sends them **only sealed**: the key (HKDF of the
+device's token and the host, as upstream's `NotificationSeal.key`) is
+derived at pairing and kept with the device, since only token hashes are
+stored. The relay and Apple see "Open Workbench to see what happened", and
+the phone opens the seal. A device without a seal key gets no
+notifications rather than clear ones. `push_relay = "off"` sends nothing.
+
+## D-012 Not offered: the relay transport and the offline queue — DECIDED 2026-11-26
+Workbench 0.10.2 added a relay transport (`relay`) for reaching a Mac with no
+direct path, and has an offline prompt queue for a Mac that sleeps. A Linux
+server has a name of its own (D-005) and doesn't sleep, so lnxbenchd offers
+neither; clients connect directly as before.
+
+## D-013 Terminal-only commands are refused — DECIDED 2026-11-26
+Claude Code commands that open a full-screen panel (`/usage`, `/status`,
+`/help`, argless `/model` and `/effort`, `/theme`, `/login`, and the like,
+from upstream's `ChatCommand` and `SlashCommand.builtIn` lists) would take
+the next message as keystrokes, and a remote session has no terminal view in
+the app. lnxbenchd refuses them with a reason, and a tab with a panel open
+says so instead of taking messages. Other commands run, and they and their
+output go to clients as cards (`keepsCommands`).

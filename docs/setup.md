@@ -1,0 +1,204 @@
+# Setting up lnxbenchd
+
+From nothing to a Linux host listed in Workbench on your Mac and iPhone.
+Each step ends with a check; don't go on until it passes. Agents doing this
+for someone: read `AGENTS.md` first.
+
+## 0. What you need
+
+- A Linux host (x86_64 or aarch64) where you can log in as the user the
+  agents should run as. lnxbenchd runs as that user, not as root.
+- On that host: **tmux 3.2+**, **git**, and **Claude Code** installed and
+  signed in for that user (`claude` works in a normal login shell).
+  ImageMagick is optional (picture previews and odd picture formats).
+- A **name for the host with a valid TLS certificate**, served by a TLS proxy
+  in front of lnxbenchd (step 3). The Workbench apps only connect over
+  `wss://` and check the certificate normally; self-signed certificates and
+  plain `ws://` don't work (D-005).
+- **Workbench** on the Mac (0.10.2 or later for adding projects from the
+  Mac) and, optionally, the Workbench iPhone app.
+- A network path from the Mac and phone to that name. Keep it private: a
+  LAN, a tailnet, or an IP allowlist. A pairing token runs code as the host's
+  user.
+
+Check:
+
+```sh
+tmux -V                                # 3.2 or later
+git --version
+bash -lic 'command -v claude'          # found from a login shell
+```
+
+## 1. Install the binary
+
+**From a release** (nothing else to install): download
+`lnxbenchd-<version>-linux-<arch>` and `SHA256SUMS`, then
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+install -Dm755 lnxbenchd-<version>-linux-<arch> ~/.local/bin/lnxbenchd
+install -Dm644 contrib/lnxbenchd.service ~/.config/systemd/user/lnxbenchd.service   # from this repo
+systemctl --user daemon-reload
+```
+
+**From source** (Swift 6.4, see README → Building): `make install` builds,
+installs `~/.local/bin/lnxbenchd` and the user unit, and reloads systemd.
+
+Check: `~/.local/bin/lnxbenchd --version` prints a version.
+
+## 2. Configure
+
+```sh
+mkdir -p ~/.config/lnxbenchd
+cp config.example.toml ~/.config/lnxbenchd/config.toml
+chmod 600 ~/.config/lnxbenchd/config.toml
+```
+
+Set at least:
+- `public_host`: the name from step 0, exactly as clients will use it (it
+  goes into the pairing link). No scheme, no path.
+- `listen`: where the proxy reaches lnxbenchd (step 3). Default
+  `127.0.0.1:48800`.
+- `trusted_proxies`: the proxy's address(es) as lnxbenchd sees them, so logs
+  and throttling see real client addresses.
+- One `[[project]]` per folder Workbench may see. Nothing else is offered.
+  `lnxbenchd project add <folder>` adds one later.
+
+Optional, with the reasons in `config.example.toml`: `name`, `push_relay`
+(phone notifications; `"off"` sends nothing out), `dashboard`,
+`claude_command`, `tmux_socket`, `state_dir`.
+
+Check: `lnxbenchd doctor`. Every line should be ✓ (ImageMagick may be ✗;
+it's optional). It checks the config, the state folder, each project, git,
+a tmux round trip, `claude` from the login shell, and the code-color
+grammars.
+
+## 3. Put a TLS proxy in front
+
+lnxbenchd speaks plain WebSocket on `/ws`; the proxy terminates TLS for
+`public_host` and forwards everything. Pick one.
+
+**Caddy** (gets the certificate itself; WebSockets need nothing extra):
+
+```
+bench.example.com {
+	reverse_proxy 127.0.0.1:48800
+}
+```
+
+`trusted_proxies = ["127.0.0.1"]`.
+
+**nginx** (certificate from elsewhere):
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name bench.example.com;
+    ssl_certificate     /etc/ssl/bench.example.com/fullchain.pem;
+    ssl_certificate_key /etc/ssl/bench.example.com/privkey.pem;
+    location / {
+        proxy_pass http://127.0.0.1:48800;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+**Tailscale Serve** (only on a tailnet that issues HTTPS certificates, such
+as Tailscale's own; Headscale doesn't): `tailscale serve --bg 48800`, and
+`public_host` is the machine's `<name>.<tailnet>.ts.net`.
+
+**Proxy in Docker:** it can't reach `127.0.0.1` on the host. Set `listen`
+to the Docker network's gateway address (for example `172.17.0.1:48800`),
+proxy to that address, and put the proxy container's address in
+`trusted_proxies`. Where the host has a firewall, allow port 48800 only from
+the proxy. If the proxy also sits behind a Tailscale subnet router, see
+`docs/design.md` → Things learned the hard way (SNAT).
+
+Keep port 48800 itself off any public interface: the proxy is the only
+thing that should reach it.
+
+## 4. Start it
+
+```sh
+systemctl --user enable --now lnxbenchd
+loginctl enable-linger "$USER"     # keeps it running without a login session
+```
+
+Check:
+- `systemctl --user is-active lnxbenchd` prints `active`, and
+  `journalctl --user -u lnxbenchd -n 5` shows `listening on <listen>`.
+- From the Mac: `curl -sS -o /dev/null -w '%{http_code}\n' https://bench.example.com/ws`
+  prints `404`: that is lnxbenchd answering a request that isn't a
+  WebSocket upgrade, so TLS, the proxy and lnxbenchd all work. A TLS error
+  is the certificate or name; `502` means the proxy can't reach `listen`.
+
+## 5. Pair the Mac
+
+On the host:
+
+```sh
+lnxbenchd pair --device my-mac
+```
+
+It prints a `bench://pair?host=…&token=…` link. **That link is the
+device's credential**: copy it straight into Workbench on the Mac (the
+window for adding another Mac), and don't paste it anywhere else.
+
+Check: the host shows up in Workbench's sidebar with its projects, and
+`lnxbenchd devices` lists `my-mac`. The journal logs `device=my-mac
+connected`.
+
+## 6. Pair the iPhone (optional)
+
+```sh
+lnxbenchd pair --device iphone --qr
+```
+
+Scan the QR code with the Workbench iPhone app. Notifications only start
+once they're turned on in the phone app's own settings. Then:
+
+```sh
+lnxbenchd notify-test
+```
+
+Check: the test notification arrives.
+
+## 7. Use it
+
+Start a Claude Code agent from Workbench on one of the projects. You can
+watch it in its terminal too: `tmux -L lnxbenchd ls`, then
+`tmux -L lnxbenchd attach -t bench-<id>` (detach with Ctrl-b d; don't
+type into a tab the app is driving).
+
+## Upgrading
+
+Install the new binary over the old one (write it next to it and `mv` it
+over, so a running copy isn't overwritten), then
+`systemctl --user restart lnxbenchd` and `lnxbenchd doctor`. Agent tabs keep
+running through a restart; clients reconnect on their own.
+
+## Unpairing and removing
+
+- `lnxbenchd revoke <device>`: that device's connections drop within
+  seconds; the others stay paired. `lnxbenchd pair --device <name>
+  --replace` gives a device a new token.
+- Removing: `systemctl --user disable --now lnxbenchd`, then delete
+  `~/.local/bin/lnxbenchd`, the unit, `~/.config/lnxbenchd` and
+  `~/.local/state/lnxbenchd` (paired devices, hashed tokens). Agent tabs
+  still running: `tmux -L lnxbenchd kill-server`.
+
+## Troubleshooting
+
+| Symptom | Look at |
+|---|---|
+| Workbench says the connection was lost or can't connect | `curl` from step 4 from that device; certificate and name; the proxy's log; is the device on the network the proxy allows? |
+| Connects, then "rejected" | the token: pair again with `--replace`. The journal shows the refusal. |
+| Every client logged as the proxy's address | `trusted_proxies`; with Docker and a Tailscale subnet router, SNAT (`docs/design.md`) |
+| Agents won't start, or start signed out | `lnxbenchd doctor` (claude from `bash -lic`); `claude_command` |
+| Open Shell in Workbench lands on another machine | it runs `ssh -t <public_host>`: point that name at the host itself, or add a `Host` alias in the Mac's ssh config |
+| No phone notifications | turned on in the phone app? `push_relay` not `"off"`? `lnxbenchd notify-test` |
+| A command like `/usage` is refused | expected: it opens a full-screen panel in Claude Code; run it in the terminal (`tmux -L lnxbenchd attach`) |

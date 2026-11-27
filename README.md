@@ -56,6 +56,11 @@ tool calls, and look at their changes and files.
 
 ## Installing
 
+The full walk-through, with a check after each step, proxy examples
+(Caddy, nginx, Tailscale Serve, Docker) and troubleshooting, is
+[`docs/setup.md`](docs/setup.md). Agents setting it up for someone: see
+[`AGENTS.md`](AGENTS.md). In short:
+
 From a release: download the binary for your machine (`lnxbenchd-<version>-linux-x86_64`
 or `-aarch64`) and `SHA256SUMS`, check it with `sha256sum -c --ignore-missing SHA256SUMS`,
 and put it in `~/.local/bin/lnxbenchd`. Then install the unit from `contrib/`:
@@ -176,7 +181,8 @@ screen dashboard can't be sealed, so it defaults to counts only. Set
 | `Tests/BenchCoreTests/` | Upstream's tests and fixtures |
 | `scripts/` | Drift check, grammar and licence collection, other tools |
 | `Licenses/` | Licences of everything lnxbenchd builds in (see Licence) |
-| `docs/` | `design.md` (how it works, what was learned), `decisions.md` |
+| `docs/` | `setup.md` (installing, step by step), `design.md` (how it works, what was learned), `decisions.md` (what's settled and why) |
+| `AGENTS.md` | For coding agents: setting it up for someone, or changing it |
 
 ## Licence
 
