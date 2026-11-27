@@ -10,6 +10,10 @@ WebSocket. lnxbenchd speaks that same protocol from a Linux machine, so the
 agents there, follow their transcripts, answer their questions and approve
 tool calls, and look at their changes and files.
 
+![The stock Workbench Mac app on a Linux host's tab, with a Claude Code session running there](docs/screenshot.png)
+
+*The stock Workbench Mac app, driving Claude Code on a Linux host.*
+
 > **Status: early, but in daily use.** lnxbenchd pairs with the Mac and
 > iPhone apps and runs Claude Code tabs: start one (also on its own branch),
 > follow its conversation, reply with words and pictures, allow or deny,
