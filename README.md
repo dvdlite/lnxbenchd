@@ -62,12 +62,14 @@ The full walk-through, with a check after each step, proxy examples
 [`docs/setup.md`](docs/setup.md). Agents setting it up for someone: see
 [`AGENTS.md`](AGENTS.md). In short:
 
-From a release: download the binary for your machine (`lnxbenchd-<version>-linux-x86_64`
-or `-aarch64`) and `SHA256SUMS`, check it with `sha256sum -c --ignore-missing SHA256SUMS`,
-and put it in `~/.local/bin/lnxbenchd`. Then install the unit from `contrib/`:
+From a [release](https://github.com/dvdlite/lnxbenchd/releases): download
+the binary for your machine (`lnxbenchd-<version>-linux-x86_64` or
+`-aarch64`), `lnxbenchd.service` and `SHA256SUMS`, check them with
+`sha256sum -c --ignore-missing SHA256SUMS`, and install them:
 
 ```sh
-install -Dm644 contrib/lnxbenchd.service ~/.config/systemd/user/lnxbenchd.service
+install -Dm755 lnxbenchd-<version>-linux-<arch> ~/.local/bin/lnxbenchd
+install -Dm644 lnxbenchd.service ~/.config/systemd/user/lnxbenchd.service
 systemctl --user daemon-reload
 ```
 

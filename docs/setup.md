@@ -32,13 +32,15 @@ bash -lic 'command -v claude'          # found from a login shell
 
 ## 1. Install the binary
 
-**From a release** (nothing else to install): download
-`lnxbenchd-<version>-linux-<arch>` and `SHA256SUMS`, then
+**From a release** (nothing else to install): from the
+[releases page](https://github.com/dvdlite/lnxbenchd/releases), download
+`lnxbenchd-<version>-linux-<arch>` (`x86_64` or `aarch64`, see `uname -m`),
+`lnxbenchd.service`, `config.example.toml` and `SHA256SUMS`, then
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 install -Dm755 lnxbenchd-<version>-linux-<arch> ~/.local/bin/lnxbenchd
-install -Dm644 contrib/lnxbenchd.service ~/.config/systemd/user/lnxbenchd.service   # from this repo
+install -Dm644 lnxbenchd.service ~/.config/systemd/user/lnxbenchd.service
 systemctl --user daemon-reload
 ```
 
