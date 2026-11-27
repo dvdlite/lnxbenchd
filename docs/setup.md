@@ -162,9 +162,24 @@ host is offered.
 **+** next to the host's Projects heading. "Add a Project on <host>" browses
 the host's folders (or type a path); pick one and click **Add This Folder**.
 lnxbenchd checks it's a folder, writes it to `config.toml`, and the project
-appears right away. To remove one, use `lnxbenchd project remove` below.
+appears right away.
 
-**From the host** (scripts, older Workbench versions, or removing):
+Right-click a project in the sidebar for the rest, all written back on the
+host:
+- **Rename…** and **Use Folder Name**: the project's `name` in `config.toml`.
+- **Choose Icon…**, **Reset Icon**, **Ask an Agent to Set Icon**: the icon
+  is `.bench/icon.png` (or another image format) in the project folder.
+  Without one, lnxbenchd uses an Xcode app icon or a web logo it finds in the
+  project. A reset icon goes to the trash (`~/.local/share/Trash`).
+- **Send Notifications to iPhone**: on for every project unless you turn it
+  off here (D-014).
+- **Remove from Workbench on <host>…**: out of `config.toml`, with its tabs
+  closed. The folder stays.
+- Worktrees made outside Workbench (in a terminal, or by Claude Code) show
+  under their project; **Remove from Sidebar** hides one, and **Show Hidden
+  Worktrees** on the project brings them back.
+
+**From the host** (scripts, or Workbench versions before 0.10.2):
 
 ```sh
 lnxbenchd project add ~/src/app          # --name "App" to show another name

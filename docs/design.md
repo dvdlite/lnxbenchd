@@ -67,6 +67,12 @@ gets its own systemd scope, so agents outlive a restart of lnxbenchd.
 Upstream's hooks (`--settings`) write state files, which the sidebar is
 built from.
 
+**Projects** are the folders in `config.toml`, which Workbench edits too:
+adding (`addProject`, with a folder browser) and the project menu
+(`projectMenu`: rename, icons, hidden worktrees, phone notifications,
+remove) write it back and take effect at once (D-015). Worktrees made
+outside Workbench are listed from `git worktree list`, as on the Mac.
+
 **Mac-only requests** (simulators, dictation, Mac activity) are left out of
 `features`, or answered with `problem`.
 

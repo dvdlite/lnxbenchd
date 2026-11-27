@@ -175,7 +175,8 @@ public actor Notifier {
         for project in snapshot.projects {
             for session in project.sessions {
                 now[session.id] = (session.activity, session.stoppedAt)
-                guard let before = last?[session.id] else { continue }
+                // A project turned off for the phone (its menu's toggle) stays quiet.
+                guard let before = last?[session.id], project.notifiesPhone != false else { continue }
                 if session.activity == .waiting, before.activity != .waiting {
                     events.append(
                         (

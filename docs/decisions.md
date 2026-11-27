@@ -110,3 +110,33 @@ the next message as keystrokes, and a remote session has no terminal view in
 the app. lnxbenchd refuses them with a reason, and a tab with a panel open
 says so instead of taking messages. Other commands run, and they and their
 output go to clients as cards (`keepsCommands`).
+
+## D-014 Phone notifications on for every project by default — DECIDED 2026-11-27
+The Mac's project menu has "Send Notifications to iPhone" per project, off
+by default there, since you're usually at that Mac. A Linux host is where
+you're not, and lnxbenchd sent notifications for every project before the
+menu existed, so lnxbenchd turns them **on** by default; the menu turns a
+project off (kept in `project-settings.json` in the state folder). A
+worktree follows its project.
+
+## D-015 The Mac's project menu — DECIDED 2026-11-27
+lnxbenchd offers `projectMenu` when it knows its config file, as it does
+`addProject`, so the Mac's right-click menu on a host's projects works:
+- **Rename** and **Use Folder Name** write the project's `name` in
+  `config.toml`.
+- **Remove from Workbench** takes the project out of `config.toml` and closes
+  its tabs and its worktrees' tabs, as the Mac's confirmation says; the
+  folders stay.
+- **Icons:** the Mac's rules (`.bench/icon.*`, then an Xcode app icon, then
+  a web logo), sent as 128-pixel PNGs (ImageMagick shrinks them; without
+  it, a small PNG goes as it is). **Choose Icon…** writes `.bench/icon.<ext>`
+  in the project, **Reset Icon** moves it to the freedesktop trash (as the
+  Mac uses its Trash), and **Ask an Agent to Set Icon** is a tab with
+  upstream's prompt; icons are looked for again every 10 s.
+- **Worktrees made outside Workbench** (in a terminal, or by Claude Code)
+  show under their project, as on the Mac; **Remove from Sidebar** hides one
+  and closes its tabs, **Show Hidden Worktrees** brings them back. Only
+  worktrees lnxbenchd made can be discarded.
+- **Send Notifications to iPhone:** per project (D-014).
+- **Claude Account** isn't shown: lnxbenchd uses the one account its user
+  is signed in with.

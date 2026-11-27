@@ -38,6 +38,21 @@ own, since CodeEditLanguages has no licence) and the highlight queries
 upstream's CodeEditLanguages 0.1.21 was built from; lnxbenchd builds 17 of
 them (D-008).
 
+`Sources/BenchServer/ProjectIcons.swift` (lnxbenchd's, not in this folder)
+ports upstream's `Bench/Model/ProjectIcons.swift` at `a8a4038`: `.bench/icon.*`
+first, then the largest image in an Xcode AppIcon set a few folders deep,
+then the common web logo spots (`findIcon`, `appIcon`, `webIcon`, the
+folders skipped and the order unchanged), and setting or resetting an icon
+from another Mac. Changes: an actor, no AppKit (widths from PNG and JPEG
+headers, `ImageSize`; the 128-pixel PNG of `CompanionSnapshots.png` made
+with ImageMagick, or a small PNG sent as it is without it), replaced icons
+go to the freedesktop trash, and icons are looked for again every 10 s
+rather than when the app comes to the front. Hidden and outside-made
+worktrees (`Projects.externalWorktrees`, `ProjectSettings`) follow
+`AppStore.syncWorktrees`, `hideExternalWorktree` and `showHiddenWorktrees`,
+and renaming and removing follow `AppStore.renameProject` and
+`removeProject`, on lnxbenchd's own config and state.
+
 Tests copied the same way are in `Tests/BenchServerTests/Upstream/`:
 `ClaudeTerminalDriverTests.swift` and `ClaudeHooksTests.swift` (imports;
 `ClaudeProvider.hooks` → `ClaudeHooks.hooks`; shells filtered to those

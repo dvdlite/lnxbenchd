@@ -56,7 +56,8 @@ import Testing
     func talk(
         _ server: Server, send messages: [ClientMessage], count: Int = .max,
         whileOpen: (@Sendable () async throws -> Void)? = nil,
-        thenRead more: Int = 0
+        thenRead more: Int = 0,
+        until: (@Sendable (ServerMessage) -> Bool)? = nil
     ) async throws -> Result {
         let received = Mutex<[ServerMessage]>([])
         let close = try await server.makeApplication().test(.live) { client in
@@ -77,7 +78,10 @@ import Testing
                     return true
                 }
                 var got = 0
-                while got < count, try await next() { got += 1 }
+                while got < count, try await next() {
+                    got += 1
+                    if let until, let last = received.withLock({ $0.last }), until(last) { break }
+                }
                 if let whileOpen {
                     try await whileOpen()
                     for _ in 0..<more { guard try await next() else { break } }

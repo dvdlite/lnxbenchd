@@ -81,6 +81,40 @@ public enum ConfigEditing {
         return (result, absolute(match.project.path))
     }
 
+    /// The config with the project at `path` named `name`, or going back to
+    /// its folder's name when `name` is nil: its `name` line replaced,
+    /// added after `path`, or taken out.
+    public static func renaming(
+        path: String, to name: String?, in text: String,
+        base: String = FileManager.default.currentDirectoryPath
+    ) throws -> String {
+        var lines = text.components(separatedBy: "\n")
+        let full = absolute(path, base: base)
+        guard let block = projectBlocks(in: lines).first(where: { absolute($0.project.path, base: base) == full }) else {
+            throw Problem.notFound(path)
+        }
+        func key(_ line: String) -> String? {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else { return nil }
+            return trimmed[..<equals].trimmingCharacters(in: .whitespaces)
+        }
+        let body = block.lines.dropFirst()
+        let named = body.first { key(lines[$0]) == "name" }
+        if let name {
+            let line = "name = \(quote(name))"
+            if let named {
+                lines[named] = line
+            } else {
+                lines.insert(line, at: (body.first { key(lines[$0]) == "path" } ?? block.lines.lowerBound) + 1)
+            }
+        } else if let named {
+            lines.remove(at: named)
+        }
+        let result = lines.joined(separator: "\n")
+        _ = try parse(result)
+        return result
+    }
+
     /// The config with a top-level string setting set to `value`: the
     /// line replaced where it is, or added before the first table.
     public static func setting(_ key: String, to value: String, in text: String) throws -> String {

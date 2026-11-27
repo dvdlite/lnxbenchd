@@ -24,6 +24,20 @@ struct ConfigEditingTests {
         #expect(config.projects.last?.name == "My \"App\"")
     }
 
+    @Test func renamingSetsReplacesAndRemovesTheName() throws {
+        let text =
+            "[[project]]\npath = \"/srv/a\"  # first\n\n# b next\n[[project]]\n# its name:\nname = \"Bee\"\npath = \"/srv/b\"\n"
+        let named = try ConfigEditing.renaming(path: "/srv/a", to: "Ay \"one\"", in: text)
+        #expect(named.hasPrefix("[[project]]\npath = \"/srv/a\"  # first\nname = \"Ay \\\"one\\\"\"\n\n# b next\n"))
+        let renamed = try ConfigEditing.renaming(path: "/srv/b/", to: "Bea", in: named)
+        #expect(try Config.parse(Data(renamed.utf8)).projects.map(\.name) == ["Ay \"one\"", "Bea"])
+        #expect(renamed.contains("# its name:\nname = \"Bea\"\npath = \"/srv/b\""))
+        let back = try ConfigEditing.renaming(path: "/srv/b", to: nil, in: renamed)
+        #expect(try Config.parse(Data(back.utf8)).projects.map(\.name) == ["Ay \"one\"", nil])
+        #expect(!back.contains("Bea"))
+        #expect(throws: ConfigEditing.Problem.notFound("/srv/c")) { try ConfigEditing.renaming(path: "/srv/c", to: "C", in: text) }
+    }
+
     @Test func addingIntoAnEmptyOrMissingFile() throws {
         let app = try folder("app")
         let added = try ConfigEditing.adding(path: app, name: nil, to: "")

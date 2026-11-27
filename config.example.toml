@@ -49,7 +49,8 @@ listen = "127.0.0.1:48800"
 # The projects Workbench may see. Nothing outside these is offered.
 # The usual way to add one is from Workbench on the Mac (0.10.2 or later):
 # the + next to this host's Projects heading browses this host's folders,
-# and lnxbenchd writes the choice here. `lnxbenchd project add <folder>` and
+# and lnxbenchd writes the choice here. A project's right-click menu renames
+# it (its `name` here) or removes it (its block). `lnxbenchd project add <folder>` and
 # `lnxbenchd project remove <folder or name>` do the same from a shell, and
 # you can edit these blocks by hand. A running lnxbenchd picks up changes
 # within seconds. Each one looks like:

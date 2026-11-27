@@ -54,7 +54,8 @@ import Testing
     static let project = UUID(), tab = UUID()
 
     func snapshot(
-        _ activity: ActivityKind, question: String? = nil, allowOrDeny: Bool = false, summary: String? = nil, stoppedAt: Date? = nil
+        _ activity: ActivityKind, question: String? = nil, allowOrDeny: Bool = false, summary: String? = nil, stoppedAt: Date? = nil,
+        notifiesPhone: Bool? = nil
     ) -> ProjectsSnapshot {
         let session = CompanionSession(
             id: Self.tab, title: "Claude", activity: activity, question: question, isAllowOrDeny: allowOrDeny, summary: summary,
@@ -62,7 +63,7 @@ import Testing
         return ProjectsSnapshot(projects: [
             CompanionProject(
                 id: Self.project, name: "App", repoName: "app", path: "/srv/app",
-                activity: activity, sessions: [session])
+                activity: activity, sessions: [session], notifiesPhone: notifiesPhone)
         ])
     }
 
@@ -124,6 +125,18 @@ import Testing
             await notifier.notify(title: "t", body: "b", kind: .needsYou, project: nil, session: nil)
             #expect(relay.all.last?["environment"] as? String == "production")
             #expect(relay.all.count == 3)
+        }
+    }
+
+    @Test func aProjectTurnedOffForThePhoneStaysQuiet() async throws {
+        try await withRelay { url, relay in
+            let (notifier, _, _, _) = try notifier(relay: url)
+            await notifier.check(snapshot(.working, notifiesPhone: false))
+            await notifier.check(snapshot(.waiting, question: "Which one?", notifiesPhone: false))
+            #expect(relay.all.isEmpty)
+            await notifier.check(snapshot(.working, notifiesPhone: true))
+            await notifier.check(snapshot(.waiting, question: "Which one?", notifiesPhone: true))
+            #expect(relay.all.count == 1)
         }
     }
 

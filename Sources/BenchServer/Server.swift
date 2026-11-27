@@ -9,7 +9,7 @@ import NIOCore
 
 public enum LnxbenchdVersion {
     /// YYYY.MM.DD, with -2, -3 for later releases the same day.
-    public static let string = "2026.11.27"
+    public static let string = "2026.11.27-2"
 }
 
 /// The companion server: `wss://<host>/ws` as Workbench on a Mac serves
@@ -44,11 +44,12 @@ public struct Server: Sendable {
         CompanionFeature.imagePreviews, CompanionFeature.editFiles,
     ]
     /// What this server offers: `features`, with the lock screen dashboard
-    /// unless it's turned off, and adding projects when it knows its
-    /// config file.
+    /// unless it's turned off, and adding projects and the project menu
+    /// (renaming and removing write the config) when it knows its config
+    /// file.
     var offeredFeatures: [String] {
         Self.features + (dashboardLevel.withLock { $0 } == .off ? [] : [CompanionFeature.dashboard])
-            + (configPath == nil ? [] : [CompanionFeature.addProject])
+            + (configPath == nil ? [] : [CompanionFeature.addProject, CompanionFeature.projectMenu])
     }
     /// The config file, which projects added from a client are written to.
     /// Nil (tests) means clients can't add projects.
@@ -75,7 +76,8 @@ public struct Server: Sendable {
             claudeHome: config.claudeConfigDirectory)
         repos = Repos(stateDirectory: config.stateDirectory)
         projects = Projects(
-            config.projects, sessions: sessions, worktrees: WorktreeStore(stateDirectory: config.stateDirectory), repos: repos)
+            config.projects, sessions: sessions, worktrees: WorktreeStore(stateDirectory: config.stateDirectory), repos: repos,
+            settings: ProjectSettings(stateDirectory: config.stateDirectory))
         pushDevices = PushDevices(stateDirectory: config.stateDirectory)
         notifier = Notifier(
             devices: pushDevices, pairedDevices: devices, relay: config.pushRelay.map(PushRelay.init),
@@ -149,13 +151,72 @@ public struct Server: Sendable {
         }
     }
 
+    /// Changes the config file and takes its projects at once (the config
+    /// watcher then finds nothing new). `edit` gets the text and returns
+    /// the new text. Nil, or what went wrong.
+    func editConfig(_ what: String, _ edit: (String) throws -> String) -> String? {
+        guard let configPath else { return "\(config.name) can't change its projects from here." }
+        return configEdits.withLock { _ in
+            do {
+                let text = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
+                try ConfigEditing.save(try edit(text), to: configPath)
+                projects.replace(with: try Config.load(path: configPath).projects)
+                return nil
+            } catch {
+                logger.error("couldn't \(what): \(error)")
+                return "Couldn't \(what): \(error)"
+            }
+        }
+    }
+
+    /// Names a configured project. An empty name, or its folder's, goes
+    /// back to the folder's. After upstream's `AppStore.renameProject`.
+    public func renameProject(_ id: UUID, to name: String) -> String? {
+        guard let project = projects.configured(id) else { return "That project isn't on \(config.name) any more." }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let custom = trimmed.isEmpty || trimmed == URL(fileURLWithPath: project.path).lastPathComponent ? nil : trimmed
+        guard custom != project.name else { return nil }
+        let problem = editConfig("rename \(project.path)") { try ConfigEditing.renaming(path: project.path, to: custom, in: $0) }
+        if problem == nil { logger.info("project renamed from a client", metadata: ["path": .string(project.path)]) }
+        return problem
+    }
+
+    /// Takes a project out of lnxbenchd: out of the config, with its tabs
+    /// and its worktrees' tabs closed, as the Mac's confirmation says. Its
+    /// folder, and the worktrees' folders, stay. After upstream's
+    /// `AppStore.removeProject`.
+    public func removeProject(_ id: UUID) async -> String? {
+        guard let project = projects.configured(id) else { return "That project isn't on \(config.name) any more." }
+        let folders = [project.path] + projects.everyFolder().filter { projects.root(of: $0.id)?.path == project.path }.map(\.path)
+        if let problem = editConfig("remove \(project.path)", { try ConfigEditing.removing(project.path, from: $0).text }) {
+            return problem
+        }
+        for folder in Set(folders) {
+            for tab in await sessions.tabs(inProject: folder) { _ = await sessions.close(tab) }
+        }
+        projects.settings.forget(project.path)
+        logger.info("project removed from a client", metadata: ["path": .string(project.path)])
+        return nil
+    }
+
+    /// Takes a worktree made outside Workbench off the sidebar, closing its
+    /// tabs, and keeps it off. Its folder and branch stay. After upstream's
+    /// `AppStore.hideExternalWorktree`.
+    public func hideExternalWorktree(_ id: UUID) async {
+        guard let worktree = projects.externalWorktree(id) else { return }
+        projects.settings.hide(worktree.path, under: worktree.parentPath)
+        projects.relist(worktree.parentPath)
+        for tab in await sessions.tabs(inProject: worktree.path) { _ = await sessions.close(tab) }
+        logger.info("hid a worktree", metadata: ["path": .string(worktree.path)])
+    }
+
     /// Starts an agent on its own branch of a configured project: makes the
     /// worktree, copies the `.env` files, and opens a Claude tab there with
     /// `prompt`. After upstream's `CompanionSnapshots.startAgent` and
     /// `AgentLauncher.start`. Returns the worktree's project id and the tab.
     public func startAgent(parentID: UUID, prompt: String, branch: String, base: String?) async throws -> (project: UUID, tab: UUID) {
         // A worktree's own menu starts one from its parent, as on the Mac.
-        let parentPath = projects.configured(parentID)?.path ?? projects.worktree(parentID)?.parentPath
+        let parentPath = projects.root(of: parentID)?.path
         guard let parentPath else { throw Worktrees.Failure(message: "That project isn't on \(config.name) any more.") }
         guard await Git.info(at: parentPath) != nil else {
             throw Worktrees.Failure(message: "\(URL(fileURLWithPath: parentPath).lastPathComponent) isn't a git repository.")
@@ -283,6 +344,7 @@ final actor Connection {
     private var device: String?
     private var features: Set<String> = []
     private var lastSnapshot: ProjectsSnapshot?
+    private var lastIcons: [UUID: Data]?
     private var closing = false
     private var lastPlanUsage: PlanUsage?
     /// Projects whose Changes panel this client has open, and what it was sent.
@@ -539,6 +601,54 @@ final actor Connection {
             let added = await Task.detached { server.addProject(path: path) }.value
             await send(.projectAdded(path: added.path, projectID: added.projectID, problem: added.problem))
             await sendProjects()
+        case .renameProject(let projectID, let name):
+            guard server.offeredFeatures.contains(CompanionFeature.projectMenu) else { return true }
+            let server = server
+            if let problem = await Task.detached(operation: { server.renameProject(projectID, to: name) }).value {
+                await send(.problem(problem))
+            }
+            await sendProjects()
+        case .removeProject(let projectID):
+            guard server.offeredFeatures.contains(CompanionFeature.projectMenu) else { return true }
+            if let problem = await server.removeProject(projectID) { await send(.problem(problem)) }
+            await sendProjects()
+        case .setProjectIcon(let projectID, let image, let fileExtension):
+            guard server.offeredFeatures.contains(CompanionFeature.projectMenu),
+                let project = server.projects.configured(projectID)
+            else { return true }
+            do {
+                if let image {
+                    try await server.projects.icons.setIcon(data: image, fileExtension: fileExtension, projectPath: project.path)
+                } else {
+                    try await server.projects.icons.resetIcon(projectPath: project.path)
+                }
+                logger.info(image == nil ? "icon reset" : "icon set", metadata: ["project": .string(project.path)])
+            } catch {
+                await send(.problem("Couldn't change the icon: \(error)"))
+            }
+            await sendIcons()
+            await sendProjects()
+        case .showHiddenWorktrees(let projectID):
+            guard server.offeredFeatures.contains(CompanionFeature.projectMenu),
+                let project = server.projects.configured(projectID)
+            else { return true }
+            server.projects.settings.showHiddenWorktrees(of: project.path)
+            server.projects.relist(project.path)
+            await sendProjects()
+        case .hideExternalWorktree(let projectID):
+            guard server.offeredFeatures.contains(CompanionFeature.projectMenu) else { return true }
+            await server.hideExternalWorktree(projectID)
+            await sendProjects()
+        case .setNotifiesPhone(let projectID, let isOn):
+            guard server.offeredFeatures.contains(CompanionFeature.projectMenu),
+                let project = server.projects.root(of: projectID)
+            else { return true }
+            server.projects.settings.setNotifiesPhone(project.path, isOn)
+            logger.info(isOn ? "phone notifications on" : "phone notifications off", metadata: ["project": .string(project.path)])
+            await sendProjects()
+        case .setClaudeAccount:
+            // Never asked: lnxbenchd lists no accounts, so the menu has none to pick.
+            await send(.problem("\(server.config.name) uses one Claude account: the one its user is signed in with."))
         case .writeFile(let projectID, let path, let text):
             guard server.offeredFeatures.contains(CompanionFeature.editFiles) else { return true }
             var problem: String? = "That project isn't on \(server.config.name) any more."
@@ -590,7 +700,7 @@ final actor Connection {
             .welcome(
                 macName: server.config.name, protocolVersion: companionProtocolVersion,
                 features: server.offeredFeatures, appVersion: "lnxbenchd \(LnxbenchdVersion.string)"))
-        await send(.icons([:]))
+        await sendIcons()
         let snapshot = await server.projects.snapshot()
         lastSnapshot = snapshot
         await send(.projects(snapshot))
@@ -629,6 +739,7 @@ final actor Connection {
                 return
             }
             await sendProjects(onlyIfChanged: true)
+            await sendIcons(onlyIfChanged: true)
             await followTranscripts()
             await followRepos()
             if features.contains(CompanionFeature.planUsage) {
@@ -732,6 +843,14 @@ final actor Connection {
         return messages.filter {
             (results || $0.resultOf == nil) && (queue || $0.queue == nil) && (agents || $0.notice == nil) && (turnTimes || $0.worked == nil)
         }
+    }
+
+    /// The sidebar icons, as the Mac sends them: on hello and when they change.
+    private func sendIcons(onlyIfChanged: Bool = false) async {
+        let icons = await server.projects.icons.icons(for: server.projects.everyFolder())
+        guard !onlyIfChanged || icons != lastIcons else { return }
+        lastIcons = icons
+        await send(.icons(icons))
     }
 
     private func sendProjects(onlyIfChanged: Bool = false) async {

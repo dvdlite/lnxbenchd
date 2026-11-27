@@ -15,7 +15,8 @@ tool calls, and look at their changes and files.
 > follow its conversation, reply with words and pictures, allow or deny,
 > answer its questions, stop it, and pick up a past conversation. The Changes
 > panel, diffs, code review with code colors, the file browser and file
-> editing work, and so do phone notifications. Claude Code only: no Codex
+> editing work, and so do phone notifications. Projects are added, renamed,
+> given icons and removed from the Mac's sidebar. Claude Code only: no Codex
 > (D-007). See [Roadmap](#roadmap).
 
 > lnxbenchd is an independent project. It isn't made, endorsed or supported
@@ -91,7 +92,11 @@ lnxbenchd revoke my-mac               # unpair; its connection drops within seco
 In Workbench on the Mac, open the window for adding another Mac and paste
 the link. Then add projects from there: the **+** next to the host's
 Projects heading opens "Add a Project on <host>", which browses the host's
-folders. Pick one and choose Add This Folder.
+folders. Pick one and choose Add This Folder. Right-click a project for the
+rest: Rename, icons (Choose Icon…, or Ask an Agent to Set Icon), Send
+Notifications to iPhone, and Remove from Workbench, which closes its tabs and
+leaves the folder alone. Worktrees made outside Workbench show under their
+project too, and can be hidden.
 
 Projects can also be managed from a shell on the host, or by editing
 `config.toml` (the `[[project]]` blocks in `config.example.toml`); a running
@@ -237,3 +242,12 @@ BoringSSL (Apache-2.0/OpenSSL), zlib and mimalloc (MIT). Details and texts:
 
 lnxbenchd is an independent project, not affiliated with or endorsed by
 Workbench or its author.
+
+## Built with Claude
+
+lnxbenchd was built with the help of Claude, Anthropic's AI model, working
+in [Claude Code](https://claude.com/claude-code). Claude wrote most of the
+code, tests and documentation, under the direction of the maintainer, who
+set the goals, made the decisions recorded in `docs/decisions.md`, and
+tested each step against the real Workbench apps. Commits Claude worked on
+say so in a `Co-Authored-By` line.
