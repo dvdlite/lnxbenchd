@@ -1,0 +1,757 @@
+import BenchCore
+import BenchSyntax
+import Foundation
+import Hummingbird
+import HTTPTypes
+import HummingbirdWebSocket
+import Logging
+import NIOCore
+
+public enum LnxbenchdVersion {
+    /// YYYY.MM.DD, with -2, -3 for later releases the same day.
+    public static let string = "2026.11.26-7"
+}
+
+/// The companion server: `wss://<host>/ws` as Workbench on a Mac serves
+/// it, with plain `ws://` here and TLS in front.
+public struct Server: Sendable {
+    public let config: Config
+    public let devices: DeviceStore
+    public let projects: Projects
+    public let sessions: Sessions
+    /// Changes, diffs and files for what clients have open.
+    public let repos: Repos
+    /// Pictures in conversations, made small for phones.
+    let previews = ImagePreviews()
+    /// Phones that want notifications, and what tells them.
+    public let pushDevices: PushDevices
+    public let notifier: Notifier
+    /// Lock screen dashboards, and how much they show (follows the config).
+    public let dashboards: Dashboards
+    let dashboardLevel: Shared<DashboardLevel>
+    let gate = HelloGate()
+    let logger: Logger
+
+    /// The largest frame either side sends, as the clients allow.
+    static let maxMessageSize = 32 << 20
+    /// What lnxbenchd offers beyond the protocol version. Grows as features land.
+    static let features = [
+        CompanionFeature.keepalive, CompanionFeature.results, CompanionFeature.turnTimes,
+        CompanionFeature.interrupt, CompanionFeature.paging, CompanionFeature.agentLifecycle,
+        CompanionFeature.queue, CompanionFeature.editQueue, CompanionFeature.sendNow, CompanionFeature.agents,
+        CompanionFeature.slashCommands, CompanionFeature.planUsage, CompanionFeature.branchControls,
+        CompanionFeature.codeReview, CompanionFeature.notificationPrefs,
+        CompanionFeature.imagePreviews, CompanionFeature.editFiles,
+    ]
+    /// What this server offers: `features`, with the lock screen dashboard
+    /// unless it's turned off, and adding projects when it knows its
+    /// config file.
+    var offeredFeatures: [String] {
+        Self.features + (dashboardLevel.withLock { $0 } == .off ? [] : [CompanionFeature.dashboard])
+            + (configPath == nil ? [] : [CompanionFeature.addProject])
+    }
+    /// The config file, which projects added from a client are written to.
+    /// Nil (tests) means clients can't add projects.
+    public let configPath: String?
+    /// One config change at a time.
+    let configEdits = Shared(0)
+    /// How often a connection rebuilds the sidebar, follows transcripts
+    /// and checks its timers.
+    var tickInterval: Duration = .seconds(1)
+    /// How long a wrong token waits for its answer once its address has
+    /// failed too often.
+    var throttleDelay: Duration = .seconds(5)
+    /// How long a connection has to say hello.
+    var helloTimeout: TimeInterval = 15
+    /// How long a client that pings may stay silent.
+    var silenceTimeout: TimeInterval = 60
+
+    public init(config: Config, logger: Logger, configPath: String? = nil) {
+        self.config = config
+        self.configPath = configPath
+        devices = DeviceStore(stateDirectory: config.stateDirectory)
+        sessions = Sessions(
+            stateDirectory: config.stateDirectory, tmuxSocket: config.tmuxSocket, claudeCommand: config.claudeCommand,
+            claudeHome: config.claudeConfigDirectory)
+        repos = Repos(stateDirectory: config.stateDirectory)
+        projects = Projects(
+            config.projects, sessions: sessions, worktrees: WorktreeStore(stateDirectory: config.stateDirectory), repos: repos)
+        pushDevices = PushDevices(stateDirectory: config.stateDirectory)
+        notifier = Notifier(
+            devices: pushDevices, pairedDevices: devices, relay: config.pushRelay.map(PushRelay.init),
+            host: config.publicHost)
+        dashboards = Dashboards(relay: config.pushRelay.map(PushRelay.init))
+        dashboardLevel = Shared(config.dashboard)
+        self.logger = logger
+    }
+
+    /// Follows `config.toml`: when it changes, the projects change with
+    /// it (other settings need a restart). A file that doesn't parse is
+    /// logged and the projects stay as they were.
+    public func followConfig(at path: String, every interval: Duration = .seconds(2)) async {
+        func stamp() -> String? {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else { return nil }
+            return "\((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)/\(attributes[.size] as? Int ?? 0)"
+        }
+        // Read on the first round too: the file may have changed since
+        // the server loaded it.
+        var last: String?
+        while !Task.isCancelled {
+            try? await Task.sleep(for: interval)
+            let now = stamp()
+            guard now != last else { continue }
+            last = now
+            do {
+                let config = try Config.load(path: path)
+                let change = projects.replace(with: config.projects)
+                for added in change.added { logger.info("project added", metadata: ["path": .string(added)]) }
+                for removed in change.removed { logger.info("project removed", metadata: ["path": .string(removed)]) }
+                let before = dashboardLevel.withLock { level in
+                    defer { level = config.dashboard }
+                    return level
+                }
+                if before != config.dashboard { logger.info("lock screen dashboard: \(config.dashboard.rawValue)") }
+            } catch {
+                logger.error("config changed but can't be used, keeping the projects as they were: \(error)")
+            }
+        }
+    }
+
+    /// Adds a folder on this host as a project, for a client's folder
+    /// picker: writes it to the config file and takes it at once (the
+    /// config watcher then finds nothing new). A folder that already is
+    /// one answers with it. After upstream's `CompanionServer` `addProject`.
+    public func addProject(path: String) -> (path: String, projectID: UUID?, problem: String?) {
+        let full = FolderListing.expand(path, home: Paths.home)
+        guard let configPath else { return (full, nil, "\(config.name) can't add projects from here. Use lnxbenchd project add.") }
+        return configEdits.withLock { _ in
+            do {
+                let text = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
+                do {
+                    let result = try ConfigEditing.adding(path: full, name: nil, to: text)
+                    try ConfigEditing.save(result.text, to: configPath)
+                    logger.info("project added from a client", metadata: ["path": .string(full)])
+                } catch ConfigEditing.Problem.alreadyThere {
+                    // Fine: answer with the one that's there.
+                }
+                let loaded = try Config.load(path: configPath)
+                projects.replace(with: loaded.projects)
+                guard let project = loaded.projects.first(where: { ConfigEditing.absolute($0.path) == full }) else {
+                    return (full, nil, "Couldn't add \(full).")
+                }
+                return (full, Projects.id(for: project.path), nil)
+            } catch ConfigEditing.Problem.notAFolder {
+                return (full, nil, "There's no folder at \(full) on \(config.name).")
+            } catch {
+                logger.error("couldn't add a project: \(error)")
+                return (full, nil, "Couldn't add \(full): \(error)")
+            }
+        }
+    }
+
+    /// Starts an agent on its own branch of a configured project: makes the
+    /// worktree, copies the `.env` files, and opens a Claude tab there with
+    /// `prompt`. After upstream's `CompanionSnapshots.startAgent` and
+    /// `AgentLauncher.start`. Returns the worktree's project id and the tab.
+    public func startAgent(parentID: UUID, prompt: String, branch: String, base: String?) async throws -> (project: UUID, tab: UUID) {
+        // A worktree's own menu starts one from its parent, as on the Mac.
+        let parentPath = projects.configured(parentID)?.path ?? projects.worktree(parentID)?.parentPath
+        guard let parentPath else { throw Worktrees.Failure(message: "That project isn't on \(config.name) any more.") }
+        guard await Git.info(at: parentPath) != nil else {
+            throw Worktrees.Failure(message: "\(URL(fileURLWithPath: parentPath).lastPathComponent) isn't a git repository.")
+        }
+        let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let branch = branch.trimmingCharacters(in: .whitespaces).isEmpty ? BranchNames.suggest(from: prompt) : branch
+        var start = base?.trimmingCharacters(in: .whitespaces)
+        if start?.isEmpty ?? true { start = await Worktrees.preferredBase(repo: parentPath) }
+        let folder = try await Worktrees.create(repo: parentPath, branch: branch, base: start)
+        Worktrees.copy(Worktrees.suggestedSetupFiles(repo: parentPath), from: parentPath, to: folder)
+        projects.worktrees.add(AgentWorktree(path: folder, branch: branch, base: start, parentPath: parentPath, created: .now))
+        logger.info("made a worktree", metadata: ["branch": .string(branch), "path": .string(folder)])
+        let tab = try await sessions.start(projectPath: folder, prompt: prompt.isEmpty ? nil : prompt)
+        return (Projects.id(for: folder), tab)
+    }
+
+    /// Removes an agent's worktree: its tabs, its folder and its local
+    /// branch. Only worktrees lnxbenchd made. After upstream's
+    /// `WorktreeCleaner.remove`.
+    public func removeAgent(projectID: UUID) async throws {
+        guard let worktree = projects.worktree(projectID) else {
+            throw Worktrees.Failure(message: "lnxbenchd only removes the worktrees it made for agents.")
+        }
+        // The folder first: if that fails, nothing else has changed.
+        try Worktrees.takeAway(worktree.path)
+        for tab in await sessions.tabs(inProject: worktree.path) { _ = await sessions.close(tab) }
+        projects.worktrees.remove(path: worktree.path)
+        await Worktrees.forget(worktree)
+        logger.info("removed a worktree", metadata: ["branch": .string(worktree.branch)])
+    }
+
+    /// Watches every tab, connected clients or not, and tells phones when
+    /// one needs them or finishes.
+    public func followAgents(every interval: Duration = .seconds(1)) async {
+        let logger = logger
+        await notifier.setLog { logger.info("\($0)") }
+        while !Task.isCancelled {
+            let snapshot = await projects.snapshot()
+            await notifier.check(snapshot)
+            await dashboards.update(snapshot.projects, level: dashboardLevel.withLock { $0 })
+            try? await Task.sleep(for: interval)
+        }
+    }
+
+    public func makeApplication() -> some ApplicationProtocol {
+        let router = Router()
+        router.get("/healthz") { _, _ in "ok\n" }
+        let server = self
+        return Application(
+            router: router,
+            server: .http1WebSocketUpgrade(
+                configuration: .init(ws: .init(maxFrameSize: Self.maxMessageSize, autoPing: .enabled(timePeriod: .seconds(30))))
+            ) { request, channel, _ in
+                guard request.path == "/ws" else { return .dontUpgrade }
+                let address = ClientAddress.resolve(
+                    peer: channel.remoteAddress?.ipAddress,
+                    forwardedFor: request.headerFields[.xForwardedFor],
+                    trustedProxies: server.config.trustedProxies)
+                return .upgrade([:]) { inbound, outbound, context in
+                    let connection = Connection(server: server, address: address, outbound: outbound, logger: context.logger)
+                    await connection.run(inbound)
+                }
+            },
+            configuration: .init(address: .hostname(config.listenHost, port: config.listenPort), serverName: nil),
+            logger: logger
+        )
+    }
+}
+
+extension HTTPField.Name {
+    static let xForwardedFor = HTTPField.Name("X-Forwarded-For")!
+}
+
+/// Failed hellos by client address, on every path: five in a minute
+/// blocks an address for five minutes.
+actor HelloGate {
+    private var throttle = HelloThrottle()
+
+    func isBlocked(_ address: String) -> Bool { throttle.isBlocked(address, at: .now) }
+    func failed(_ address: String) { throttle.failed(from: address, at: .now) }
+}
+
+enum ClientAddress {
+    /// The client's address: the peer's, or, when the peer is a trusted
+    /// proxy, the last address it added to `X-Forwarded-For`.
+    static func resolve(peer: String?, forwardedFor: String?, trustedProxies: [String]) -> String {
+        let peer = peer ?? "unknown"
+        guard trustedProxies.contains(where: { matches(peer, $0) }), let forwardedFor,
+            let last = forwardedFor.split(separator: ",").last?.trimmingCharacters(in: .whitespaces), !last.isEmpty
+        else { return peer }
+        return last
+    }
+
+    /// Whether `address` is `entry`: an exact address, or an IPv4 range
+    /// like "10.0.0.0/24".
+    static func matches(_ address: String, _ entry: String) -> Bool {
+        guard let slash = entry.firstIndex(of: "/") else { return address == entry }
+        guard let bits = Int(entry[entry.index(after: slash)...]), (0...32).contains(bits),
+            let network = ipv4(String(entry[..<slash])), let value = ipv4(address)
+        else { return false }
+        let mask: UInt32 = bits == 0 ? 0 : ~UInt32(0) << (32 - bits)
+        return value & mask == network & mask
+    }
+
+    static func ipv4(_ text: String) -> UInt32? {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var value: UInt32 = 0
+        for part in parts {
+            guard let octet = UInt8(part) else { return nil }
+            value = value << 8 | UInt32(octet)
+        }
+        return value
+    }
+}
+
+/// One client connection, from hello to close.
+final actor Connection {
+    private let server: Server
+    private let address: String
+    private let outbound: WebSocketOutboundWriter
+    private var logger: Logger
+    private let opened = Date.now
+    private var lastHeard = Date.now
+    private var device: String?
+    private var features: Set<String> = []
+    private var lastSnapshot: ProjectsSnapshot?
+    private var closing = false
+    private var lastPlanUsage: PlanUsage?
+    /// Projects whose Changes panel this client has open, and what it was sent.
+    private var watchingChanges: [UUID: ChangesSnapshot?] = [:]
+    /// Projects whose files this client has open, and what it was sent.
+    private var watchingFiles: [UUID: (listing: FileListing?, revision: Int?)] = [:]
+    /// Conversations this client has open.
+    private var watching: Set<UUID> = []
+    /// Its own, so what's new is new to this client.
+    private let transcripts = TranscriptStreamer(
+        // Commands and what they print (/rename, /context, ...), as cards; more
+        // than upstream sends other devices, but every client draws them.
+        options: .init(keepsResults: true, keepsQueue: true, keepsNotices: true, keepsTurnTimes: true, keepsCommands: true))
+    /// How much of a conversation goes to a phone at a time, when it
+    /// takes pages: about twenty turns with their steps and results.
+    /// Upstream's `CompanionServer.pageSize`.
+    static let pageSize = 240
+
+    init(server: Server, address: String, outbound: WebSocketOutboundWriter, logger: Logger) {
+        self.server = server
+        self.address = address
+        self.outbound = outbound
+        self.logger = logger
+        self.logger[metadataKey: "client"] = .string(address)
+    }
+
+    nonisolated func run(_ inbound: WebSocketInboundStream) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.tick() }
+            do {
+                for try await message in inbound.messages(maxSize: Server.maxMessageSize) {
+                    let data =
+                        switch message {
+                        case .text(let text): Data(text.utf8)
+                        case .binary(let buffer): Data(buffer.readableBytesView)
+                        }
+                    guard await self.handle(data) else { break }
+                }
+            } catch {
+                await self.log(.debug, "read failed: \(error)")
+            }
+            group.cancelAll()
+        }
+        await finish()
+    }
+
+    private func finish() {
+        if let device { logger.info("disconnected", metadata: ["device": .string(device)]) }
+    }
+
+    private func log(_ level: Logger.Level, _ message: String) {
+        logger.log(level: level, "\(message)")
+    }
+
+    // MARK: Messages
+
+    /// Handles one frame. False once the connection should end.
+    private func handle(_ data: Data) async -> Bool {
+        lastHeard = .now
+        guard !closing else { return false }
+        guard let message = try? CompanionCoding.decoder.decode(ClientMessage.self, from: data) else {
+            await send(.error("Couldn't read that message."))
+            return true
+        }
+        guard let device else {
+            // Nothing but hello until a token has checked out.
+            guard case .hello(let token, let name) = message else { return true }
+            return await hello(token: token, name: name)
+        }
+        switch message {
+        case .hello:
+            break
+        case .ping:
+            await send(.pong)
+        case .features(let asked):
+            features = Set(asked).intersection(server.offeredFeatures)
+            if features.contains(CompanionFeature.planUsage) {
+                lastPlanUsage = await sessions.planUsage()
+                await send(.planUsage(lastPlanUsage))
+            }
+        case .watchTranscript(let sessionID):
+            await watch(sessionID)
+        case .unwatchTranscript(let sessionID):
+            watching.remove(sessionID)
+            await transcripts.forget(except: watching)
+        case .earlierTranscript(let sessionID, let before):
+            guard watching.contains(sessionID), let path = await sessions.transcriptPath(sessionID) else {
+                await send(.earlierTranscript(sessionID: sessionID, messages: [], hasMore: false))
+                return true
+            }
+            let page = await transcripts.earlier(tabID: sessionID, path: path, before: before, count: Self.pageSize)
+            await sendTranscript(sessionID, page.messages, earlier: true, hasMore: page.hasMore)
+        case .pastSessions(let projectID):
+            var past: [PastSessionSummary] = []
+            if let project = server.projects.project(projectID) { past = await sessions.pastSessions(projectPath: project.path) }
+            await send(.pastSessions(projectID: projectID, sessions: past))
+        case .resumeSession(let projectID, let sessionID):
+            guard let project = server.projects.project(projectID) else {
+                await send(.problem("That project isn't on \(server.config.name) any more."))
+                return true
+            }
+            do {
+                let id = try await sessions.resume(projectPath: project.path, sessionID: sessionID)
+                logger.info("resumed a session", metadata: ["session": .string(id.uuidString)])
+                await send(.started(projectID: projectID, sessionID: id))
+                await sendProjects()
+            } catch Sessions.ResumeProblem.notFound {
+                await send(
+                    .problem("Couldn't find that conversation in \(project.name ?? URL(fileURLWithPath: project.path).lastPathComponent)."))
+            } catch {
+                logger.error("couldn't resume a session: \(error)")
+                await send(.problem("Couldn't start Claude: \(error)"))
+            }
+        case .newClaudeTab(let projectID, let prompt):
+            guard let project = server.projects.project(projectID) else {
+                await send(.problem("That project isn't on \(server.config.name) any more."))
+                return true
+            }
+            do {
+                let id = try await sessions.start(projectPath: project.path, prompt: prompt)
+                logger.info("started a tab", metadata: ["session": .string(id.uuidString)])
+                await send(.started(projectID: projectID, sessionID: id))
+                await sendProjects()
+            } catch {
+                logger.error("couldn't start a tab: \(error)")
+                await send(.problem("Couldn't start Claude: \(error)"))
+            }
+        case .newAgent(let parentID, let prompt, let branch, let base):
+            do {
+                let started = try await server.startAgent(parentID: parentID, prompt: prompt, branch: branch, base: base)
+                await send(.started(projectID: started.project, sessionID: started.tab))
+                await sendProjects()
+            } catch {
+                await send(.problem("\(error)"))
+            }
+        case .removeAgent(let projectID, _):
+            do {
+                try await server.removeAgent(projectID: projectID)
+            } catch {
+                await send(.problem("\(error)"))
+            }
+            await sendProjects()
+        case .closeSession(_, let sessionID):
+            if await sessions.close(sessionID) {
+                logger.info("closed a tab", metadata: ["session": .string(sessionID.uuidString)])
+                watching.remove(sessionID)
+                await sendProjects()
+            }
+        case .reply(let sessionID, let text):
+            let problem = await sessions.reply(text, to: sessionID)
+            await send(.sent(sessionID: sessionID, ok: problem == nil, problem: problem))
+        case .replyWithAttachments(let sessionID, let text, let attachments):
+            let problem = await sessions.reply(text, images: attachments.map(\.data), to: sessionID)
+            await send(.sent(sessionID: sessionID, ok: problem == nil, problem: problem))
+        case .answer(let sessionID, let allow):
+            let problem = await sessions.answer(allow: allow, in: sessionID)
+            await send(.sent(sessionID: sessionID, ok: problem == nil, problem: problem))
+            await sendProjects()
+        case .answerQuestions(let sessionID, let answers):
+            let problem = await sessions.answerQuestions(answers, in: sessionID)
+            await send(.sent(sessionID: sessionID, ok: problem == nil, problem: problem))
+            await sendProjects()
+        case .setPermissionMode(let sessionID, let raw):
+            guard let mode = PermissionMode(rawValue: raw) else {
+                await send(.sent(sessionID: sessionID, ok: false, problem: "That isn't a mode Claude Code has."))
+                return true
+            }
+            let problem = await sessions.setPermissionMode(mode, in: sessionID)
+            await send(.sent(sessionID: sessionID, ok: problem == nil, problem: problem))
+            await sendProjects()
+        case .slashCommands(let projectID):
+            guard let project = server.projects.project(projectID) else { return true }
+            let home = server.config.claudeConfigDirectory
+            let commands = await Task.detached { SlashCommandLibrary.find(projectPath: project.path, home: home) }.value
+            await send(.slashCommands(projectID: projectID, commands: commands))
+        case .sendQueueNow(let sessionID):
+            let problem = await sessions.sendQueueNow(sessionID)
+            await send(.sent(sessionID: sessionID, ok: problem == nil, problem: problem))
+            await sendProjects()
+        case .takeBackQueue(let sessionID, let queued, let keep):
+            let problem = await sessions.takeBackQueue(queued: queued, keep: keep, in: sessionID)
+            await send(.sent(sessionID: sessionID, ok: problem == nil, problem: problem))
+        case .interrupt(let sessionID):
+            let problem = await sessions.interrupt(sessionID)
+            await send(.sent(sessionID: sessionID, ok: problem == nil, problem: problem))
+            await sendProjects()
+        case .watchChanges(let projectID):
+            guard let project = server.projects.project(projectID) else { return true }
+            let changes = await server.repos.changes(path: project.path, fresh: true)
+            watchingChanges[projectID] = changes
+            await send(.changes(projectID: projectID, snapshot: changes))
+        case .unwatchChanges(let projectID):
+            watchingChanges[projectID] = nil
+        case .setBaseRef(let projectID, let ref):
+            guard let project = server.projects.project(projectID), await server.repos.setBase(ref, path: project.path) else { return true }
+            if watchingChanges.keys.contains(projectID) {
+                let changes = await server.repos.changes(path: project.path, fresh: true)
+                watchingChanges[projectID] = changes
+                await send(.changes(projectID: projectID, snapshot: changes))
+            }
+        case .diff(let projectID, let change):
+            var lines: [DiffLine] = []
+            if let project = server.projects.project(projectID) {
+                lines = await server.repos.diff(
+                    path: project.path, change: change, forReview: features.contains(CompanionFeature.codeReview))
+            }
+            await send(.diff(projectID: projectID, changeID: change.id, lines: lines))
+        case .reviewCommit(let projectID, let hash):
+            guard features.contains(CompanionFeature.codeReview), let project = server.projects.project(projectID) else { return true }
+            let review = await server.repos.commitReview(path: project.path, hash: hash)
+            await send(.commitReview(projectID: projectID, hash: hash, review: review))
+        case .image(let imageID):
+            var paths: [String] = []
+            for id in watching { if let path = await sessions.transcriptPath(id) { paths.append(path) } }
+            if let image = await server.previews.full(id: imageID, transcriptPaths: paths) { await send(.image(image)) }
+        case .watchFiles(let projectID):
+            guard server.projects.project(projectID) != nil, watchingFiles[projectID] == nil else { return true }
+            watchingFiles[projectID] = (nil, nil)
+            await followRepos(onlyFiles: projectID)
+        case .unwatchFiles(let projectID):
+            watchingFiles[projectID] = nil
+        case .readFile(let projectID, let path):
+            var content = FileContent.missing
+            if let project = server.projects.project(projectID) { content = await server.repos.read(path, path: project.path) }
+            await send(.file(projectID: projectID, path: path, content: content))
+            // The colors follow, so the text shows right away. As upstream.
+            if features.contains(CompanionFeature.codeReview), case .text(let text) = content,
+                let runs = await SyntaxColors.shared.runs(in: text, path: path)
+            {
+                await send(.fileCode(projectID: projectID, path: path, runs: runs))
+            }
+        case .registerPush(let token, let sealed):
+            server.pushDevices.register(token: token, device: device, sealed: sealed == true)
+            logger.info(
+                "registered for notifications",
+                metadata: [
+                    "sealed": .stringConvertible(sealed == true),
+                    "seal key": .stringConvertible(server.devices.sealKey(for: device) != nil),
+                ])
+        case .notificationPrefs(let token, let muted):
+            server.pushDevices.setMuted(muted, token: token, device: device)
+        case .registerDashboard(let token, let ended):
+            guard features.contains(CompanionFeature.dashboard) else { return true }
+            await server.dashboards.register(token: token, ended: ended)
+            logger.info(ended ? "lock screen dashboard ended" : "lock screen dashboard started")
+        // Clients don't ask for these; they look for them in the welcome.
+        case .browseFolder(let path):
+            guard server.offeredFeatures.contains(CompanionFeature.addProject) else { return true }
+            let listing = await Task.detached(priority: .userInitiated) { FolderListing.read(path, home: Paths.home) }.value
+            await send(.folder(listing))
+        case .addProject(let path):
+            guard server.offeredFeatures.contains(CompanionFeature.addProject) else { return true }
+            let server = server
+            let added = await Task.detached { server.addProject(path: path) }.value
+            await send(.projectAdded(path: added.path, projectID: added.projectID, problem: added.problem))
+            await sendProjects()
+        case .writeFile(let projectID, let path, let text):
+            guard server.offeredFeatures.contains(CompanionFeature.editFiles) else { return true }
+            var problem: String? = "That project isn't on \(server.config.name) any more."
+            if let project = server.projects.project(projectID) {
+                problem = await server.repos.write(text, to: path, path: project.path)
+                logger.info(
+                    problem == nil ? "saved a file" : "didn't save a file",
+                    metadata: ["project": .string(project.path), "file": .string(path)])
+            }
+            await send(.fileSaved(projectID: projectID, path: path, problem: problem))
+        case .registerActivity, .registerActivityStart:
+            // Read-only or bookkeeping requests for features not offered yet.
+            break
+        default:
+            await send(.problem(Self.notYet))
+            logger.info("refused", metadata: ["device": .string(device), "request": .string(Self.name(of: message))])
+        }
+        return true
+    }
+
+    static let notYet = "lnxbenchd can't do that yet."
+
+    /// The case name only: never the token or a prompt.
+    static func name(of message: ClientMessage) -> String {
+        String(String(describing: message).prefix { $0 != "(" })
+    }
+
+    private func hello(token: String, name: String) async -> Bool {
+        // A throttled address only slows wrong tokens down: behind a proxy's
+        // routing mesh every client shares one address, so refusing it would
+        // lock paired devices out along with whoever guessed. Tokens are
+        // 256-bit, so the delay is enough.
+        let throttled = await server.gate.isBlocked(address)
+        guard let device = server.devices.device(for: token) else {
+            await server.gate.failed(address)
+            logger.warning(
+                "rejected a hello with an unknown token", metadata: ["says": .string(Self.printable(name)), "throttled": "\(throttled)"])
+            if throttled { try? await Task.sleep(for: server.throttleDelay) }
+            await send(.error(PairingInfo.rejectedMessage))
+            // Give the error time to go out before closing.
+            try? await Task.sleep(for: .milliseconds(500))
+            await close()
+            return false
+        }
+        self.device = device
+        logger[metadataKey: "device"] = .string(device)
+        logger.info("connected", metadata: ["says": .string(Self.printable(name))])
+        await send(
+            .welcome(
+                macName: server.config.name, protocolVersion: companionProtocolVersion,
+                features: server.offeredFeatures, appVersion: "lnxbenchd \(LnxbenchdVersion.string)"))
+        await send(.icons([:]))
+        let snapshot = await server.projects.snapshot()
+        lastSnapshot = snapshot
+        await send(.projects(snapshot))
+        return true
+    }
+
+    /// A client-chosen name, safe for one log line.
+    static func printable(_ text: String) -> String {
+        String(text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(64).map(Character.init))
+    }
+
+    // MARK: Timers
+
+    private func tick() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: server.tickInterval)
+            guard !Task.isCancelled, !closing else { return }
+            let now = Date.now
+            guard let device else {
+                if now.timeIntervalSince(opened) > server.helloTimeout {
+                    logger.info("no hello in time, closing")
+                    await close()
+                    return
+                }
+                continue
+            }
+            if !server.devices.isPaired(device) {
+                logger.info("device was revoked, closing")
+                await send(.error(PairingInfo.rejectedMessage))
+                await close()
+                return
+            }
+            if features.contains(CompanionFeature.keepalive), now.timeIntervalSince(lastHeard) > server.silenceTimeout {
+                logger.info("silent for too long, closing")
+                await close()
+                return
+            }
+            await sendProjects(onlyIfChanged: true)
+            await followTranscripts()
+            await followRepos()
+            if features.contains(CompanionFeature.planUsage) {
+                let usage = await sessions.planUsage()
+                if usage != lastPlanUsage {
+                    lastPlanUsage = usage
+                    await send(.planUsage(usage))
+                }
+            }
+        }
+    }
+
+    // MARK: Changes and files
+
+    /// Sends what changed in the projects whose Changes or files this
+    /// client has open. `Repos` reads each again only every few seconds.
+    private func followRepos(onlyFiles: UUID? = nil) async {
+        if onlyFiles == nil {
+            for (projectID, sent) in watchingChanges {
+                guard let project = server.projects.project(projectID) else { continue }
+                let changes = await server.repos.changes(path: project.path)
+                guard changes != sent, watchingChanges.keys.contains(projectID) else { continue }
+                watchingChanges[projectID] = changes
+                await send(.changes(projectID: projectID, snapshot: changes))
+            }
+        }
+        for (projectID, sent) in watchingFiles where onlyFiles == nil || onlyFiles == projectID {
+            guard let project = server.projects.project(projectID) else { continue }
+            let now = await server.repos.files(path: project.path)
+            guard watchingFiles[projectID] != nil else { continue }
+            if now.listing != sent.listing { await send(.files(projectID: projectID, listing: now.listing)) }
+            if now.revision != sent.revision { await send(.fileRevision(projectID: projectID, revision: now.revision)) }
+            watchingFiles[projectID] = (now.listing, now.revision)
+        }
+    }
+
+    // MARK: Sessions
+
+    private var sessions: Sessions { server.sessions }
+
+    /// Opens a conversation: what's there so far, then what's new on
+    /// each tick.
+    private func watch(_ id: UUID) async {
+        watching.insert(id)
+        await sessions.markSeen(id)
+        guard let path = await sessions.transcriptPath(id) else {
+            // Not started yet: an empty conversation rather than a spinner.
+            await send(.transcript(sessionID: id, messages: [], replaces: true))
+            return
+        }
+        let opening = await transcripts.opening(tabID: id, path: path)
+        await sendTranscript(id, opening.messages, replaces: true, hasMore: opening.hasMore)
+    }
+
+    private func followTranscripts() async {
+        for id in watching {
+            guard let path = await sessions.transcriptPath(id),
+                let fresh = await transcripts.poll(tabID: id, path: path)
+            else { continue }
+            await sessions.markSeen(id)
+            await sendTranscript(id, fresh.messages, replaces: fresh.replaces)
+        }
+    }
+
+    /// Sends part of a conversation as this client can take it: results
+    /// and queued messages only if it asked, pictures as previews if it
+    /// asked for those, a page at a time if it asked for that. After
+    /// upstream's `CompanionServer.sendTranscript`.
+    private func sendTranscript(
+        _ id: UUID, _ messages: [TranscriptMessage], replaces: Bool = false, earlier: Bool = false,
+        hasMore: Bool? = nil
+    ) async {
+        var fitted = fitted(messages)
+        var hasMore = hasMore
+        let paging = features.contains(CompanionFeature.paging)
+        if replaces {
+            if paging {
+                if fitted.count > Self.pageSize {
+                    fitted = Array(fitted.suffix(Self.pageSize))
+                    hasMore = true
+                }
+            } else if hasMore == true {
+                // No pages: a note stands in for what isn't there.
+                fitted.insert(TranscriptMessage(id: "opening-note", role: .system, text: "Showing the most recent messages."), at: 0)
+            }
+        }
+        if features.contains(CompanionFeature.imagePreviews) { fitted = await server.previews.shrink(fitted) }
+        if earlier {
+            await send(.earlierTranscript(sessionID: id, messages: fitted, hasMore: hasMore ?? false))
+        } else {
+            await send(.transcript(sessionID: id, messages: fitted, replaces: replaces, hasMore: paging ? hasMore : nil))
+        }
+    }
+
+    /// Transcript messages as this client can take them: results, queued
+    /// messages, notices and turn times only if it asked for them. After
+    /// upstream's `CompanionServer.Client.fitted`.
+    private func fitted(_ messages: [TranscriptMessage]) -> [TranscriptMessage] {
+        let results = features.contains(CompanionFeature.results), turnTimes = features.contains(CompanionFeature.turnTimes)
+        let queue = features.contains(CompanionFeature.queue), agents = features.contains(CompanionFeature.agents)
+        return messages.filter {
+            (results || $0.resultOf == nil) && (queue || $0.queue == nil) && (agents || $0.notice == nil) && (turnTimes || $0.worked == nil)
+        }
+    }
+
+    private func sendProjects(onlyIfChanged: Bool = false) async {
+        let snapshot = await server.projects.snapshot()
+        guard !onlyIfChanged || snapshot != lastSnapshot else { return }
+        lastSnapshot = snapshot
+        await send(.projects(snapshot))
+    }
+
+    // MARK: Sending
+
+    private func send(_ message: ServerMessage) async {
+        guard let data = try? CompanionCoding.encoder.encode(message) else { return }
+        // Binary, as the Mac sends: clients take both.
+        try? await outbound.write(.binary(ByteBuffer(bytes: data)))
+    }
+
+    private func close() async {
+        guard !closing else { return }
+        closing = true
+        try? await outbound.close(.policyViolation, reason: nil)
+    }
+}

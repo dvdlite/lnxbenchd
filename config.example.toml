@@ -1,0 +1,57 @@
+# lnxbenchd configuration: ~/.config/lnxbenchd/config.toml
+# (or $XDG_CONFIG_HOME/lnxbenchd/config.toml, or `lnxbenchd -c <path>`)
+
+# The name Workbench shows for this host. Defaults to the machine's host name.
+# name = "buildbox"
+
+# The name clients reach lnxbenchd at, with a valid TLS certificate. It goes into
+# pairing links (bench://pair?host=<public_host>&token=…), and the app
+# connects to wss://<public_host>/ws.
+public_host = "bench.example.com"
+
+# Where lnxbenchd listens. It speaks plain ws://, so put a TLS-terminating proxy
+# (Caddy, nginx, Tailscale Serve) in front, and keep this address reachable
+# only by that proxy.
+listen = "127.0.0.1:48800"
+
+# Peers whose X-Forwarded-For header is believed, so throttling and logs see
+# the real client address. Exact addresses or IPv4 ranges.
+# trusted_proxies = ["127.0.0.1"]
+
+# Paired devices and other state. Defaults to ~/.local/state/lnxbenchd.
+# state_dir = "~/.local/state/lnxbenchd"
+
+# What starts Claude Code in a new tab, run by a login shell (bash -l), so your
+# own PATH applies. lnxbenchd adds its flags after it.
+# claude_command = "claude"
+
+# Where Claude Code keeps its settings and conversations, for the list of past
+# sessions to resume. Defaults to $CLAUDE_CONFIG_DIR, or ~/.claude.
+# claude_config_dir = "~/.claude"
+
+# Phone notifications ("Claude needs you", "finished") go through Workbench's
+# push relay, which holds the iPhone app's APNs key. They're sealed with a key
+# only the paired phone has, so the relay and Apple see only "Workbench: Open
+# Workbench to see what happened". "off" turns them off.
+# push_relay = "https://workbench-push.vercel.app/api/push"
+
+# What the iPhone's lock screen dashboard shows. Its updates can't be sealed,
+# so this passes through the relay and Apple in the clear: "off" (no
+# dashboard), "counts" (project names and working / needs you / finished),
+# or "full" (what each session is doing or said, as from a Mac). A running
+# lnxbenchd follows changes; `lnxbenchd dashboard <level>` sets it.
+# dashboard = "counts"
+
+# lnxbenchd's own tmux server (tmux -L <name>), where agents run. Attach to one
+# with: tmux -L lnxbenchd attach -t bench-<session id>
+# tmux_socket = "lnxbenchd"
+
+# The projects Workbench may see. Nothing outside these is offered.
+# `lnxbenchd project add <folder>` and `lnxbenchd project remove <folder or name>`
+# edit these blocks; a running lnxbenchd picks up changes within seconds.
+[[project]]
+path = "~/src/myapp"
+
+[[project]]
+path = "~/src/website"
+name = "Website"

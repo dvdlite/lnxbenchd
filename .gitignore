@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+/dist/
+*.o
+.DS_Store
+# local config and state never go in git
+config.toml
+*.token
+
+# tree-sitter grammars, fetched by scripts/grammars.py (make grammars)
+/Sources/Grammars/
+CLAUDE.local.md

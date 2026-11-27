@@ -1,0 +1,19 @@
+# systemd user unit: ~/.config/systemd/user/lnxbenchd.service
+#   systemctl --user daemon-reload && systemctl --user enable --now lnxbenchd
+# To keep it running without a login session: loginctl enable-linger $USER
+[Unit]
+Description=lnxbenchd, a Workbench companion server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/lnxbenchd serve
+# Agents and git live in the user's own bin directories, which systemd
+# doesn't put on PATH.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

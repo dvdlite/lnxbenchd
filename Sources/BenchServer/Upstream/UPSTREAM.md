@@ -1,0 +1,53 @@
+# Copied from the Workbench Mac app
+
+These files come from upstream Workbench's Mac app (`Bench/`), not from
+BenchKit, at the same commit as `Sources/BenchCore`
+(db777adb37e8e2e8cde11c707a8f9ab95a219e5b). MIT, © 2026 Matt Birchler; see
+`LICENSE-workbench`. They live in BenchServer, not BenchCore, so the copies
+keep upstream's internal access.
+
+| File | From | Changes |
+|------|------|---------|
+| `AgentTerminalDriver.swift` | `Bench/Agents/AgentTerminalDriver.swift` | `import BenchCore`; `TerminalSurfaceView.SpecialKey` → `TerminalKey` (ours, in `Tmux.swift`) |
+| `AgentReader.swift` | `Bench/Terminal/AgentReader.swift` | `update(transcript:since:completion:)` is `read(transcript:since:)`, returning the agents; a lock in place of the dispatch queue; no `SubagentReading` |
+| `ClaudeTerminalDriver.swift` | `Bench/Agents/Claude/ClaudeTerminalDriver.swift` | as above; `abbreviatingWithTildeInPath` → `Paths.abbreviatingHome` (not on Linux) |
+| `AgentHooks.swift` | `AgentHookCommands` and `shellQuote` from `Bench/Agents/AgentProvider.swift`; `hooks` and `ignoringSubagentsDuringPicker` from `Bench/Agents/Claude/ClaudeProvider.swift` | excerpts; left out: the `commandsChanged` hook (about the `bench` command), the PreModelSwitch hook, `tomlQuote`; the status line step, `settings` and `userStatusLine` (one Claude folder, passed in) from `ClaudeProvider.swift`, and `statusLimits` from `Bench/Agents/Claude/ClaudePlanLimits.swift`, are in; `nonisolated(unsafe)` on the constant dictionaries (upstream's app target is main-actor by default) |
+| `AgentDetails.swift` | `AgentState`, `AgentDetails` and `read()` from `Bench/Terminal/AgentStateWatcher.swift`; `lastMessage(in:)` from `Bench/Agents/Claude/ClaudeTranscripts.swift` | the reading is `StateReader.read(folder:)`, called on lnxbenchd's tick instead of from a folder watch; the final message isn't cached for the first 30 s after a stop, but read again each time (the Stop hook can run before the message is written, when the last one is the previous turn's); no recaps (the summary is how the final message starts); notifications left out |
+| `SessionHistory.swift` | `Bench/Terminal/SessionHistory.swift`; `folder(forProject:)` from `Bench/Agents/Claude/ClaudeTranscripts.swift` | excerpt: Claude only, one Claude folder (no accounts, no Codex), so `load` lists one folder; `file(ofSession:)` takes only file-name characters; `readClaude`, `textInCutOffLine` and `prompt` unchanged |
+| `SlashCommandLibrary.swift` | `Bench/Model/SlashCommandLibrary.swift` | an enum with `find(projectPath:home:)` and what it uses, unchanged; the observable cache and `find(projectPath:)` left out |
+| `ClaudeSessionStats.swift` | `Bench/Agents/Claude/ClaudeSessionStats.swift` | unchanged |
+| `TranscriptUsage.swift` | `Bench/Terminal/TranscriptUsage.swift` | the reader's `update(path:completion:)` is `read(path:)`, returning the info; a lock in place of the dispatch queue; Claude's lines only |
+| `Git.swift` | `Bench/Git/Git.swift` | `run` on `Subprocess` (posix_spawn) in place of Process and `Tools.git`; the ProfrawLitter sweep left out |
+| `FileLister.swift` | `FileLister` and `FileReader` from `Bench/Git/FileListMonitor.swift` | unchanged; the FSEvents monitor left out (`Repos` reads on lnxbenchd's tick) |
+| `TranscriptStreamer.swift` | `Bench/Companion/TranscriptStreamer.swift` | an actor whose methods return what upstream passed to main-thread completions; Claude's format only; pictures not shrunk (`ImagePreviews` not copied) |
+
+`Sources/BenchServer/ImagePreviews.swift` (lnxbenchd's, not in this folder)
+follows upstream's `Bench/Companion/ImagePreviews.swift`: the same sizes
+and rules on ImageMagick, WebP for HEIC, and its `find` unchanged but for
+the transcript format.
+
+`Sources/BenchSyntax/SyntaxColors.swift` (another target, since it needs
+the tree-sitter grammars) ports upstream's `Bench/Views/SyntaxColors.swift`
+at `a8a4038`: `kind(for:)`, the diff's old/new split (`parseDiff`), the
+1,000,000-unit limit and how queries combine (the language's own, then the
+one it builds on) unchanged; an actor in place of the serial queue;
+`runs(in:path:)` and `colored(_:path:)` as upstream's, without AppKit
+drawing. Not from upstream: the language table (`Languages.swift`, lnxbenchd's
+own, since CodeEditLanguages has no licence) and the highlight queries
+(each grammar's own, `Queries.swift`). The grammars are the commits
+upstream's CodeEditLanguages 0.1.21 was built from; lnxbenchd builds 17 of
+them (D-008).
+
+Tests copied the same way are in `Tests/BenchServerTests/Upstream/`:
+`ClaudeTerminalDriverTests.swift` and `ClaudeHooksTests.swift` (imports;
+`ClaudeProvider.hooks` → `ClaudeHooks.hooks`; shells filtered to those
+installed; the hook's input written with `try? write(contentsOf:)`, since a hook that doesn't read it may exit first and the broken pipe trapped), and `ClaudeHookReplayGoldenTests.swift` (from `HookReplay.swift`,
+`ClaudeSessionGoldenTests.swift` and `Golden.swift`, reading state with
+`StateReader`; the same `try? write(contentsOf:)`), and
+`ClaudePastSessionGoldenTests.swift` (`thePastSessionsRow` from
+`ClaudeReadersGoldenTests.swift`, calling `SessionHistory.readClaude`), and
+`ClaudeSubagentsGoldenTests.swift` (`theSubagentsOfASession`, the same file,
+with `read(transcript:since:)`), `ClaudeUsageGoldenTests.swift`
+(`whatTheMetersAndChecklistRead`, with `read(path:)`) and
+`SlashCommandLibraryTests.swift` (unchanged but for the import). Its goldens in `Tests/BenchServerTests/Goldens/claude/` are
+upstream's `BenchTests/Goldens/claude/*.hooks.txt`, `*.past-session.txt`, `*.usage.txt` and `tools.agents.txt`, unchanged.
