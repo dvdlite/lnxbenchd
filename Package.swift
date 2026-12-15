@@ -63,6 +63,8 @@ let package = Package(
                 .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"),
                 .product(name: "HTTPTypes", package: "swift-http-types"),
                 .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOFoundationCompat", package: "swift-nio"),
                 .product(name: "TOMLDecoder", package: "TOMLDecoder"),
                 .product(name: "QRCodeGenerator", package: "swift-qrcode-generator"),
             ],

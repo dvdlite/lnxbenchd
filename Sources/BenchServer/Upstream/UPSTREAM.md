@@ -19,7 +19,18 @@ keep upstream's internal access.
 | `TranscriptUsage.swift` | `Bench/Terminal/TranscriptUsage.swift` | the reader's `update(path:completion:)` is `read(path:)`, returning the info; a lock in place of the dispatch queue; Claude's lines only |
 | `Git.swift` | `Bench/Git/Git.swift` | `run` on `Subprocess` (posix_spawn) in place of Process and `Tools.git`; the ProfrawLitter sweep left out |
 | `FileLister.swift` | `FileLister` and `FileReader` from `Bench/Git/FileListMonitor.swift` | unchanged; the FSEvents monitor left out (`Repos` reads on lnxbenchd's tick) |
+| `ArtifactLibrary.swift` | `Bench/Model/ArtifactLibrary.swift` | an enum with `load(path:claudeHome:)` and its scanner, read synchronously; one Claude folder, Claude's transcripts only; the observable cache left out |
+| `DayActivity.swift` | `DayReader` and `WaitLog` from `Bench/Model/DayActivity.swift` | the reader takes `claudeHome` and reads Claude's transcripts only; the wait log is one per server, in the state directory, behind a lock; `DayActivity` itself is `Sources/BenchServer/Day.swift`, lnxbenchd's own |
 | `TranscriptStreamer.swift` | `Bench/Companion/TranscriptStreamer.swift` | an actor whose methods return what upstream passed to main-thread completions; Claude's format only; pictures not shrunk (`ImagePreviews` not copied) |
+
+`Sources/BenchServer/DevServers.swift` and `PreviewTunnels.swift`
+(lnxbenchd's, not in this folder) follow upstream's `Bench/Terminal/PortScanner.swift`
+and `Bench/Companion/PreviewTunnels.swift`: the same rules (a tab's ports
+by `BENCH_TAB_ID`, Claude Code's own left out; only those ports
+connected; reads paused at a window's worth), on `/proc` in place of lsof
+and SwiftNIO sockets in place of Network's. `Projects.ordered` and the
+placement in `ProjectSettings.swift` follow upstream's `AppStore`
+sections.
 
 `Sources/BenchServer/ImagePreviews.swift` (lnxbenchd's, not in this folder)
 follows upstream's `Bench/Companion/ImagePreviews.swift`: the same sizes

@@ -114,7 +114,8 @@ That is code execution as the host's user: **treat a token like an SSH key**.
   its refusal, but a valid token always gets in. A 15 s hello deadline.
 - Scope: only configured projects; diffs only for changes in the current
   snapshot, files only from the project's list and only if they resolve
-  inside it (no `..`, no symlinks out).
+  inside it (no `..`, no symlinks out). Previews reach only ports a
+  process in one of lnxbenchd's tabs is listening on (D-017).
 - Plain `ws://`, so listen only where the TLS proxy can reach it, and where
   the host has a firewall, let only the proxy reach the port.
   `trusted_proxies` decides whose `X-Forwarded-For` is believed.

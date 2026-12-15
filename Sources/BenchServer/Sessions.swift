@@ -29,6 +29,8 @@ public actor Sessions {
     struct Live: Sendable {
         var tab: Tab
         var title: String
+        /// The pane's process: Claude, or the shell starting it.
+        var pid: Int32? = nil
         var screen: String?
         var details: AgentDetails?
         var isRunning: Bool
@@ -50,6 +52,8 @@ public actor Sessions {
     nonisolated let statusFile: URL
     /// Pictures sent with messages.
     nonisolated let pictures: Pictures
+    /// When tabs sat on a permission prompt, for the day timeline.
+    nonisolated let waitLog: WaitLog
     let driver = ClaudeTerminalDriver()
     private let reader = StateReader()
     private let agentReader = AgentReader()
@@ -84,6 +88,7 @@ public actor Sessions {
         tabsFile = stateDirectory.appendingPathComponent("tabs.json")
         statusFile = stateDirectory.appendingPathComponent("claude-status.json")
         pictures = Pictures(folder: stateDirectory.appendingPathComponent("attached-images"))
+        waitLog = WaitLog(stateDirectory: stateDirectory)
         tabs = Dictionary(Self.savedTabs(stateDirectory: stateDirectory).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
@@ -113,7 +118,7 @@ public actor Sessions {
         for (id, tab) in tabs {
             guard let pane = panes[id] else { continue }
             var tabNow = Live(
-                tab: tab, title: pane.title, screen: await tmux.screen(id), details: details[id],
+                tab: tab, title: pane.title, pid: pane.pid, screen: await tmux.screen(id), details: details[id],
                 isRunning: FileManager.default.fileExists(atPath: sessionFile(id).path))
             if let transcript = details[id]?.transcriptPath ?? recordedTranscript(id) {
                 tabNow.agents = agentReader.read(transcript: transcript, since: details[id]?.startedAt)
@@ -132,11 +137,47 @@ public actor Sessions {
         }
         live = fresh
         usageReader.keep(paths: transcripts)
+        for (id, tab) in fresh { waitLog.note(tab: id, project: Projects.id(for: tab.tab.projectPath), details: tab.details) }
         trusted.formIntersection(live.keys)
+        if Date.now.timeIntervalSince(portsRead) > 3 { scanPorts() }
         if trustsProjectFolders { trustProjectFolders() }
     }
 
     func setLog(_ log: @escaping @Sendable (String) -> Void) { self.log = log }
+
+    // MARK: Dev servers
+
+    /// Ports listening under each tab, read at most every few seconds.
+    private var ports: [UUID: [Int]] = [:]
+    private var portsRead = Date.distantPast
+
+    private func scanPorts() {
+        ports = DevServers.scan(panes: live.compactMapValues(\.pid))
+        portsRead = .now
+    }
+
+    /// A project's servers, each with the tab it runs in, as the app
+    /// lists them. After upstream's `PortScanner.servers(for:)`.
+    func servers(projectPath: String) -> [CompanionDevServer] {
+        let tabs = live.values.filter { $0.tab.projectPath == projectPath }.sorted { $0.tab.created < $1.tab.created }
+        var seen: Set<Int> = []
+        var result: [CompanionDevServer] = []
+        for tab in tabs {
+            for port in ports[tab.tab.id] ?? [] where seen.insert(port).inserted {
+                result.append(CompanionDevServer(port: port, tabTitle: displayTitle(tab.title)))
+            }
+        }
+        return result.sorted { $0.port < $1.port }
+    }
+
+    /// Whether a port is a server running in one of the tabs: the only
+    /// ports a preview may reach (D-017). Looks again if it isn't yet.
+    func isServing(_ port: Int) -> Bool {
+        if ports.values.contains(where: { $0.contains(port) }) { return true }
+        guard Date.now.timeIntervalSince(portsRead) > 1 else { return false }
+        scanPorts()
+        return ports.values.contains { $0.contains(port) }
+    }
 
     /// Answers Claude Code's trust question with yes, once per tab, and
     /// only when it asks about the folder the tab was started in.
@@ -366,6 +407,26 @@ public actor Sessions {
         "To answer it there: tmux -L \(tmux.socket) attach -t \(Tmux.name(id))"
     }
 
+    /// What each open tab is doing now, by its transcript, for the day
+    /// timeline. After upstream's `DayActivity.live`.
+    func liveStates() -> [String: SessionLiveState] {
+        var result: [String: SessionLiveState] = [:]
+        for (id, tab) in live {
+            guard let path = transcriptPath(id) else { continue }
+            switch Self.activity(tab) {
+            case .working:
+                result[path] = .working
+            case .waiting:
+                let details = tab.details
+                result[path] = .waiting(
+                    since: details?.questionAt ?? .now, question: details?.plainAction ?? details?.action ?? details?.question)
+            default:
+                break
+            }
+        }
+        return result
+    }
+
     func transcriptPath(_ id: UUID) -> String? {
         live[id]?.details?.transcriptPath ?? recordedTranscript(id)
     }
@@ -473,6 +534,8 @@ public actor Sessions {
         let userStatusLine = ClaudeHooks.userStatusLine(in: projectPath, home: claudeHome)
         try writeHooks(userStatusLine: userStatusLine)
         var environment = [
+            // Programs started in the tab inherit it, so its servers are found (`DevServers`).
+            DevServers.environmentKey: id.uuidString,
             "BENCH_SESSION_FILE": sessionFile(id).path,
             "BENCH_STATE_FILE": stateFolder.appendingPathComponent(id.uuidString).path,
             "BENCH_STATUS_FILE": statusFile.path,

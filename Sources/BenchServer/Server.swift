@@ -21,6 +21,8 @@ public struct Server: Sendable {
     public let sessions: Sessions
     /// Changes, diffs and files for what clients have open.
     public let repos: Repos
+    /// Reads session files for the day timeline, keeping its place in each.
+    let dayReader = DayReader()
     /// Pictures in conversations, made small for phones.
     let previews = ImagePreviews()
     /// Phones that want notifications, and what tells them.
@@ -41,7 +43,8 @@ public struct Server: Sendable {
         CompanionFeature.queue, CompanionFeature.editQueue, CompanionFeature.sendNow, CompanionFeature.agents,
         CompanionFeature.slashCommands, CompanionFeature.planUsage, CompanionFeature.branchControls,
         CompanionFeature.codeReview, CompanionFeature.notificationPrefs,
-        CompanionFeature.imagePreviews, CompanionFeature.editFiles,
+        CompanionFeature.imagePreviews, CompanionFeature.editFiles, CompanionFeature.placement,
+        CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.previews,
     ]
     /// What this server offers: `features`, with the lock screen dashboard
     /// unless it's turned off, and adding projects and the project menu
@@ -354,6 +357,8 @@ final actor Connection {
     private var watchingFiles: [UUID: (listing: FileListing?, revision: Int?)] = [:]
     /// Conversations this client has open.
     private var watching: Set<UUID> = []
+    /// Its previews' tunnel streams, once it opens one.
+    private var previews: PreviewTunnels?
     /// Its own, so what's new is new to this client.
     private let transcripts = TranscriptStreamer(
         // Commands and what they print (/rename, /context, ...), as cards; more
@@ -392,7 +397,9 @@ final actor Connection {
         await finish()
     }
 
-    private func finish() {
+    private func finish() async {
+        await previews?.reset()
+        previews = nil
         if let device { logger.info("disconnected", metadata: ["device": .string(device)]) }
     }
 
@@ -449,6 +456,7 @@ final actor Connection {
             }
             do {
                 let id = try await sessions.resume(projectPath: project.path, sessionID: sessionID)
+                server.projects.noteUse(projectID)
                 logger.info("resumed a session", metadata: ["session": .string(id.uuidString)])
                 await send(.started(projectID: projectID, sessionID: id))
                 await sendProjects()
@@ -472,6 +480,7 @@ final actor Connection {
             }
             do {
                 let id = try await sessions.start(projectPath: project.path, prompt: prompt)
+                server.projects.noteUse(projectID)
                 logger.info("started a tab", metadata: ["session": .string(id.uuidString)])
                 await send(.started(projectID: projectID, sessionID: id))
                 await sendProjects()
@@ -483,6 +492,7 @@ final actor Connection {
         case .newAgent(let parentID, let prompt, let branch, let base, _):
             do {
                 let started = try await server.startAgent(parentID: parentID, prompt: prompt, branch: branch, base: base)
+                server.projects.noteUse(parentID)
                 await send(.started(projectID: started.project, sessionID: started.tab))
                 await sendProjects()
             } catch {
@@ -667,6 +677,33 @@ final actor Connection {
                     metadata: ["project": .string(project.path), "file": .string(path)])
             }
             await send(.fileSaved(projectID: projectID, path: path, problem: problem))
+        case .artifacts(let projectID):
+            guard let project = server.projects.project(projectID) else { return true }
+            let home = sessions.claudeHome
+            let links = await Task.detached(priority: .utility) { ArtifactLibrary.load(path: project.path, claudeHome: home) }.value
+            await send(.artifacts(projectID: projectID, links: links))
+        case .tunnel(let frame):
+            guard features.contains(CompanionFeature.previews) else { return true }
+            if previews == nil {
+                let sessions = sessions, name = server.config.name
+                previews = PreviewTunnels(
+                    send: { [weak self] frame in await self?.send(.tunnel(frame)) },
+                    check: { port in
+                        await sessions.isServing(port) ? nil : "Port \(port) isn't a server running in a tab on \(name)."
+                    })
+            }
+            await previews?.receive(frame)
+        case .day(let daysBack):
+            await send(.day(await server.companionDay(daysBack: daysBack)))
+        case .pinProject(let projectID, let pinned):
+            server.projects.pin(projectID, pinned)
+            await sendProjects()
+        case .setProjectActive(let projectID, let active):
+            server.projects.setActive(projectID, active)
+            await sendProjects()
+        case .reorderProjects(let ids):
+            server.projects.reorder(ids)
+            await sendProjects()
         case .registerActivity, .registerActivityStart:
             // Read-only or bookkeeping requests for features not offered yet.
             break
@@ -850,6 +887,8 @@ final actor Connection {
         let queue = features.contains(CompanionFeature.queue), agents = features.contains(CompanionFeature.agents)
         return messages.filter {
             (results || $0.resultOf == nil) && (queue || $0.queue == nil) && (agents || $0.notice == nil) && (turnTimes || $0.worked == nil)
+                // Not offered: only Codex's transcripts make these, but none go out unasked.
+                && $0.alert == nil
         }
     }
 

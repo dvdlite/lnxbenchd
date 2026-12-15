@@ -155,3 +155,25 @@ answers on screen as you would, rather than writing Claude Code's own
 `~/.claude.json`, which Claude Code rewrites while it runs. It's for hosts
 where every configured project is your own code: a trusted folder's
 settings and hooks can run commands. Without it, the card asks.
+
+## D-017 The sidebar's sections, the day, artifacts, dev servers and previews — DECIDED 2026-12-15
+lnxbenchd offers `placement`, `artifacts`, `day` and `previews`, as the Mac does:
+- **Placement:** pinned, Active, Recent and Inactive follow upstream's
+  `AppStore.section(of:)` with its standard times (Active for 6 hours after
+  use, Inactive after a day). Use is a tab started or resumed from a client,
+  or a transcript Claude Code wrote there (so terminal work counts). Kept in
+  `project-settings.json`. Unlike the Mac, **Move to Inactive doesn't close
+  the project's tabs**: on a host nobody looks at, an agent shouldn't end
+  because of where its project sits in a sidebar.
+- **Day:** upstream's day reader and wait log, over every project and
+  worktree lnxbenchd lists. Agents' worktrees that are gone aren't listed
+  (the Mac keeps closed ones), and there's no cost line.
+- **Artifacts:** upstream's reader of Claude's published pages, from the
+  project's transcripts.
+- **Dev servers and previews:** ports listening under a tab are found in
+  `/proc` (by `BENCH_TAB_ID`, which tabs start with, or else the pane's
+  process tree) and listed under the project. **Every paired device may
+  open previews** of them, tunnelled over its connection to `localhost`;
+  only ports found under a tab are connected, nothing else on the host. A
+  paired device can already run commands as the host's user, so this
+  doesn't widen what a token allows.

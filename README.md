@@ -20,8 +20,10 @@ tool calls, and look at their changes and files.
 > answer its questions, stop it, and pick up a past conversation. The Changes
 > panel, diffs, code review with code colors, the file browser and file
 > editing work, and so do phone notifications. Projects are added, renamed,
-> given icons and removed from the Mac's sidebar. Claude Code only: no Codex
-> (D-007). See [Roadmap](#roadmap).
+> given icons, pinned, moved between Active and Inactive and removed from the
+> Mac's sidebar. The day's timeline, the pages Claude published, and the dev
+> servers running in tabs, with previews of them in the app, work too.
+> Claude Code only: no Codex (D-007). See [Roadmap](#roadmap).
 
 > lnxbenchd is an independent project. It isn't made, endorsed or supported
 > by Workbench or its author; please don't report lnxbenchd problems to

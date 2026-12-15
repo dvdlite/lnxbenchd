@@ -19,6 +19,9 @@ public struct Projects: Sendable {
     private let external: Shared<[UUID: ExternalWorktree]>
     /// `git worktree list` for each project, read at most every few seconds.
     private let listed: Shared<[String: (read: Date, entries: [WorktreeList.Entry]?)]>
+    /// When Claude Code last wrote a transcript in each folder, read at
+    /// most every 30 s.
+    private let worked: Shared<[String: (read: Date, at: Date?)]>
 
     public init(
         _ projects: [Config.ProjectConfig], sessions: Sessions? = nil, worktrees: WorktreeStore = WorktreeStore(stateDirectory: nil),
@@ -32,6 +35,7 @@ public struct Projects: Sendable {
         self.icons = icons
         external = Shared([:])
         listed = Shared([:])
+        worked = Shared([:])
     }
 
     /// A worktree of a configured project that lnxbenchd didn't make: one
@@ -122,13 +126,57 @@ public struct Projects: Sendable {
         return worktrees.all.first { Self.id(for: $0.path) == id && parents.contains($0.parentPath) }
     }
 
+    /// When Claude Code last wrote a transcript for this folder: work done
+    /// there in a terminal counts as using it, as the Mac reads Claude
+    /// Code's history.
+    func lastWorked(_ path: String) -> Date? {
+        if let known = worked.withLock({ $0[path] }), Date.now.timeIntervalSince(known.read) < 30 { return known.at }
+        var newest: Date?
+        if let home = sessions?.claudeHome {
+            let folder = SessionHistory.folder(forProject: path, claudeHome: home)
+            let files =
+                (try? FileManager.default.contentsOfDirectory(
+                    at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            for file in files where file.pathExtension == "jsonl" {
+                guard let at = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { continue }
+                if at > (newest ?? .distantPast) { newest = at }
+            }
+        }
+        worked.withLock { $0[path] = (.now, newest) }
+        return newest
+    }
+
+    /// Notes that a project (or a worktree under it) was used from a client.
+    public func noteUse(_ id: UUID) {
+        guard let root = root(of: id) else { return }
+        settings.noteUse(root.path)
+    }
+
+    /// Pins or unpins a project, or moves it to Active or Inactive.
+    public func pin(_ id: UUID, _ isOn: Bool) {
+        guard let root = root(of: id) else { return }
+        settings.setPinned(root.path, isOn)
+    }
+
+    public func setActive(_ id: UUID, _ isOn: Bool) {
+        guard let root = root(of: id) else { return }
+        settings.setActive(root.path, isOn)
+    }
+
+    /// The pinned projects in a client's new order.
+    public func reorder(_ ids: [UUID]) {
+        settings.reorderPins(ids.compactMap { configured($0)?.path })
+    }
+
     /// The sidebar right now: each project with its branch and agent tabs.
     public func snapshot() async -> ProjectsSnapshot {
         await sessions?.refresh()
-        var list: [CompanionProject] = []
+        // Each project with its worktrees, and where it sorts.
+        var groups: [(rows: [CompanionProject], section: CompanionSection, key: Date, name: String, open: Bool)] = []
         let worktrees = worktrees.all
         var externals: [UUID: ExternalWorktree] = [:]
         for project in projects {
+            var list: [CompanionProject] = []
             let folder = URL(fileURLWithPath: project.path).lastPathComponent
             let git = await Git.info(at: project.path)
             let repoName = git?.topLevel.map { URL(fileURLWithPath: $0).lastPathComponent } ?? folder
@@ -151,7 +199,8 @@ public struct Projects: Sendable {
                     hasHiddenWorktrees: !settings.hiddenWorktrees(of: project.path).isEmpty,
                     notifiesPhone: notifies,
                     uncommittedAdditions: lines?.additions,
-                    uncommittedDeletions: lines?.deletions
+                    uncommittedDeletions: lines?.deletions,
+                    servers: await sessions?.servers(projectPath: project.path)
                 ))
             for worktree in worktrees where worktree.parentPath == project.path {
                 let tabs = await sessions?.companionSessions(projectPath: worktree.path) ?? []
@@ -169,7 +218,8 @@ public struct Projects: Sendable {
                         isGit: true,
                         notifiesPhone: notifies,
                         uncommittedAdditions: lines?.additions,
-                        uncommittedDeletions: lines?.deletions
+                        uncommittedDeletions: lines?.deletions,
+                        servers: await sessions?.servers(projectPath: worktree.path)
                     ))
             }
             for worktree in outside {
@@ -191,12 +241,55 @@ public struct Projects: Sendable {
                         isGit: true,
                         notifiesPhone: notifies,
                         uncommittedAdditions: lines?.additions,
-                        uncommittedDeletions: lines?.deletions
+                        uncommittedDeletions: lines?.deletions,
+                        servers: await sessions?.servers(projectPath: worktree.path)
                     ))
             }
+            // Where it goes in the sidebar, from it and its worktrees.
+            let folders = list.map(\.path)
+            let history = folders.compactMap(lastWorked).max()
+            let allTabs = list.flatMap(\.sessions)
+            let busy = allTabs.contains { $0.activity == .working || $0.activity == .waiting }
+            let section = settings.section(of: project.path, busy: busy, history: history)
+            list[0].section = section
+            list[0].isPinned = section == .pinned
+            list[0].isActive = section != .inactive
+            let key: Date =
+                switch section {
+                case .pinned, .inactive: .distantPast
+                case .active: settings.arrival(project.path, history: history)
+                case .recent: settings.lastUsed(project.path, history: history) ?? .distantPast
+                }
+            groups.append((list, section, key, list[0].name, !allTabs.isEmpty))
         }
         external.withLock { $0 = externals }
-        return ProjectsSnapshot(projects: list)
+        return ProjectsSnapshot(
+            projects: Self.ordered(groups, pins: settings.pins()).flatMap { $0 }, inactiveAfter: SidebarTimes.standard.inactiveAfter)
+    }
+
+    /// The Mac's sidebar order: pinned in your order, then Active (ones
+    /// with tabs open first, then newest arrival), Recent (most recently
+    /// used first), and Inactive by name. After upstream's `AppStore`
+    /// `activeProjects`, `recentProjects` and `inactiveProjects`.
+    static func ordered(
+        _ groups: [(rows: [CompanionProject], section: CompanionSection, key: Date, name: String, open: Bool)], pins: [String]
+    ) -> [[CompanionProject]] {
+        let order: [CompanionSection] = [.pinned, .active, .recent, .inactive]
+        return groups.sorted { a, b in
+            let (sa, sb) = (order.firstIndex(of: a.section) ?? 0, order.firstIndex(of: b.section) ?? 0)
+            if sa != sb { return sa < sb }
+            switch a.section {
+            case .pinned:
+                return (pins.firstIndex(of: a.rows[0].path) ?? .max) < (pins.firstIndex(of: b.rows[0].path) ?? .max)
+            case .active:
+                if a.open != b.open { return a.open }
+                return a.key > b.key
+            case .recent:
+                return a.key > b.key
+            case .inactive:
+                return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            }
+        }.map(\.rows)
     }
 
     private func uncommitted(_ path: String, _ tabs: [CompanionSession]) async -> (additions: Int, deletions: Int)? {
