@@ -36,7 +36,7 @@ import Testing
 
         let paths = Dictionary(uniqueKeysWithValues: [(Projects.id(for: app.path), app.path), (Projects.id(for: notes.path), notes.path)])
         let tasks = try await TaskSplitter.split(
-            "fix the login button, tags in notes, and speed it up", projects: projects, paths: paths, launch: [claude.path],
+            "fix the login button, tags in notes, and speed it up", projects: projects, paths: paths, launch: ["/bin/sh", claude.path],
             folder: root.appendingPathComponent("one-shot")
         ).get()
         #expect(tasks.map(\.prompt) == ["Fix the login button", "Add tags", "Speed it up"])
@@ -49,6 +49,13 @@ import Testing
         #expect(input.contains("- app: A small web app for recipes."))
     }
 
+    /// What a shell's .bashrc prints (a greeting, say) comes before Claude's answer.
+    @Test func whatTheShellPrintsFirstIsSkipped() {
+        let printed = "Welcome to buildbox\n  some {braces} here\n" + #"{"type":"result","is_error":false,"result":"ok"}"#
+        #expect(TaskSplitter.reply(in: printed)?.text == "ok")
+        #expect(TaskSplitter.reply(in: "nothing useful") == nil)
+    }
+
     @Test func aFailedRunSaysSo() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lnxbenchd-tasks-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -56,7 +63,7 @@ import Testing
         let claude = root.appendingPathComponent("claude")
         try "#!/bin/sh\necho 'Not logged in' >&2\nexit 1\n".write(to: claude, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
-        let result = await TaskSplitter.split("anything", projects: [], paths: [:], launch: [claude.path], folder: root)
+        let result = await TaskSplitter.split("anything", projects: [], paths: [:], launch: ["/bin/sh", claude.path], folder: root)
         guard case .failure(let failure) = result else { Issue.record("expected a failure"); return }
         #expect(failure.message.contains("signed in"))
     }

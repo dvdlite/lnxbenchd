@@ -205,7 +205,7 @@ actor SideQuestions {
 }
 
 /// Splits a process's output into lines as it arrives, from the pipe's
-/// own thread. Upstream's, unchanged.
+/// own thread. Upstream's, but for copying each line before decoding it.
 private final class LineBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var pending = Data()
@@ -217,7 +217,9 @@ private final class LineBuffer: @unchecked Sendable {
             guard let last = pending.lastIndex(of: UInt8(ascii: "\n")) else { return [] }
             let complete = pending[..<last]
             pending = Data(pending[pending.index(after: last)...])
-            return complete.split(separator: UInt8(ascii: "\n")).map { String(decoding: $0, as: UTF8.self) }
+            // lnxbenchd: each line copied before decoding, as String(decoding:)
+            // on a Data slice can trap on Linux.
+            return complete.split(separator: UInt8(ascii: "\n")).map { String(decoding: Data($0), as: UTF8.self) }
         }
     }
 

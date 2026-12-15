@@ -108,13 +108,22 @@ enum TaskSplitter {
         timer.cancel()
         if timedOut.isSet { return .failure(Failure(message: "Claude took too long to answer. Try again.")) }
         let printed = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard process.terminationReason == .exit, process.terminationStatus == 0,
-            let reply = BackgroundReply.parse(printed), !reply.isError
+        guard process.terminationReason == .exit, process.terminationStatus == 0, let reply = reply(in: printed), !reply.isError
         else {
             return .failure(
                 Failure(message: "Claude couldn't split your message. Check Claude Code is signed in on this host, then try again."))
         }
         return reply.text.isEmpty ? .failure(Failure(message: "Claude's answer couldn't be read. Try again.")) : .success(reply.text)
+    }
+
+    /// Claude Code's result in what was printed: the whole of it, or its
+    /// last line, after whatever the shell's startup files printed first.
+    static func reply(in printed: String) -> BackgroundReply? {
+        if let whole = BackgroundReply.parse(printed) { return whole }
+        for line in printed.split(separator: "\n").reversed() {
+            if let reply = BackgroundReply.parse(String(line)) { return reply }
+        }
+        return nil
     }
 
     private final class TimedOut: @unchecked Sendable {

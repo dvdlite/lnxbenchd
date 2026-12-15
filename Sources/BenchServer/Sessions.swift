@@ -175,9 +175,11 @@ public actor Sessions {
     }
 
     /// How a one-off `claude` run starts, with its arguments after this:
-    /// through the login shell, as a tab starts Claude, so it's found the
-    /// same way.
-    nonisolated var claudeLaunch: [String] { [Self.userShell, "-lc", "exec \(claudeCommand) \"$@\"", "claude"] }
+    /// through the user's shell as a login and interactive one, exactly as
+    /// a tab starts Claude. Sign-in is often only there: a token set in
+    /// .bashrc (`CLAUDE_CODE_OAUTH_TOKEN`) is unknown to `bash -lc`. What
+    /// .bashrc prints comes first on standard output, so readers skip it.
+    nonisolated var claudeLaunch: [String] { [Self.userShell, "-lic", "exec \(claudeCommand) \"$@\"", "claude"] }
 
     /// Reads the ports again now, for tests that can't wait a few seconds.
     func rescanPortsForTests() { scanPorts() }

@@ -29,7 +29,7 @@ nonisolated enum FileLister {
         var seen = Set<String>()
         var nested: [String] = []
         for slice in data.split(separator: 0) {
-            let path = String(decoding: slice, as: UTF8.self)
+            let path = String(decoding: Data(slice), as: UTF8.self)  // lnxbenchd: a slice can trap String(decoding:) on Linux
             guard !seen.contains(path) else { continue }
             seen.insert(path)
             // Deleted files stay in git's index until the change is

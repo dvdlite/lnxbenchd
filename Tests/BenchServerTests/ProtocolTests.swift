@@ -172,12 +172,22 @@ import Testing
                     try await Task.sleep(for: .milliseconds(100))
                 }
             }, thenRead: 0)
-        guard case .started(let project, let id) = result.messages[3] else {
+        // Found wherever it lands: under load, the tick's sidebar update can come first.
+        let started = result.messages.lazy.compactMap { message -> (UUID, UUID)? in
+            if case .started(let project, let id) = message { return (project, id) }
+            return nil
+        }.first
+        guard let (project, id) = started else {
             Issue.record("expected started, got \(result.messages)"); return
         }
         #expect(project == projectID)
-        guard case .projects(let snapshot) = result.messages[4] else {
-            Issue.record("expected projects, got \(result.messages[4])"); return
+        // The sidebar sent after it lists the new tab.
+        let after = result.messages.lazy.compactMap { message -> ProjectsSnapshot? in
+            if case .projects(let snapshot) = message, snapshot.projects.first?.sessions.isEmpty == false { return snapshot }
+            return nil
+        }.first
+        guard let snapshot = after else {
+            Issue.record("expected projects with the tab, got \(result.messages)"); return
         }
         #expect(snapshot.projects.first?.sessions.map(\.id) == [id])
 

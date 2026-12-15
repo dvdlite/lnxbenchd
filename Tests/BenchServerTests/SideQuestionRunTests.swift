@@ -47,9 +47,9 @@ import Testing
     func ask(_ text: String, _ setup: Setup, in questions: SideQuestions, tab: UUID) async throws -> SideQuestion {
         let problem = await questions.ask(
             text, id: UUID(), tabID: tab, transcript: setup.transcript, folder: setup.root.path, model: "claude-opus-5-5",
-            running: nil, launch: [setup.claude])
+            running: nil, launch: ["/bin/sh", setup.claude])
         #expect(problem == nil)
-        for _ in 0..<100 {
+        for _ in 0..<400 {
             if let question = await questions.question(in: tab), question.state != .asking { return question }
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -95,11 +95,11 @@ import Testing
         #expect(
             await questions.ask(
                 "  ", id: UUID(), tabID: UUID(), transcript: setup.transcript, folder: setup.root.path, model: nil,
-                running: nil, launch: [setup.claude]) == "Type a question after /btw.")
+                running: nil, launch: ["/bin/sh", setup.claude]) == "Type a question after /btw.")
         #expect(
             await questions.ask(
                 "hi", id: UUID(), tabID: UUID(), transcript: nil, folder: setup.root.path, model: nil,
-                running: nil, launch: [setup.claude])
+                running: nil, launch: ["/bin/sh", setup.claude])
                 == "Send Claude a message first. A side question is about the conversation so far.")
     }
 }

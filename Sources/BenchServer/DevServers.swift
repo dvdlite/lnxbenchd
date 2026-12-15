@@ -47,8 +47,8 @@ enum DevServers {
     static func listeningSockets(proc: String) -> [UInt64: Int] {
         var result: [UInt64: Int] = [:]
         for file in ["net/tcp", "net/tcp6"] {
-            guard let text = try? String(contentsOfFile: "\(proc)/\(file)", encoding: .utf8) else { continue }
-            result.merge(parseTCP(text), uniquingKeysWith: { first, _ in first })
+            guard let bytes = readAll("\(proc)/\(file)") else { continue }
+            result.merge(parseTCP(String(decoding: bytes, as: UTF8.self)), uniquingKeysWith: { first, _ in first })
         }
         return result
     }
@@ -71,8 +71,8 @@ enum DevServers {
     static func parentPIDs(proc: String) -> [Int32: Int32] {
         var result: [Int32: Int32] = [:]
         for name in (try? FileManager.default.contentsOfDirectory(atPath: proc)) ?? [] {
-            guard let pid = Int32(name), let stat = try? String(contentsOfFile: "\(proc)/\(name)/stat", encoding: .utf8),
-                let parent = parentPID(fromStat: stat)
+            guard let pid = Int32(name), let stat = readAll("\(proc)/\(name)/stat"),
+                let parent = parentPID(fromStat: String(decoding: stat, as: UTF8.self))
             else { continue }
             result[pid] = parent
         }
@@ -88,14 +88,33 @@ enum DevServers {
     }
 
     static func environment(of pid: Int32, proc: String) -> [String: String] {
-        guard let data = FileManager.default.contents(atPath: "\(proc)/\(pid)/environ") else { return [:] }
+        guard let bytes = readAll("\(proc)/\(pid)/environ") else { return [:] }
         var result: [String: String] = [:]
-        for entry in data.split(separator: 0) {
+        for entry in bytes.split(separator: 0) {
             let text = String(decoding: entry, as: UTF8.self)
             guard let equals = text.firstIndex(of: "=") else { continue }
             result[String(text[..<equals])] = String(text[text.index(after: equals)...])
         }
         return result
+    }
+
+    /// A `/proc` file's bytes, read to its end. Plain bytes rather than
+    /// Data: procfs files say they're empty until read, and
+    /// `String(decoding:)` on a Data slice can trap on Linux
+    /// ("initialize overlapping range").
+    static func readAll(_ path: String) -> [UInt8]? {
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var bytes: [UInt8] = []
+        var chunk = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            let count = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { break }
+            bytes.append(contentsOf: chunk[..<count])
+        }
+        return bytes
     }
 
     /// The socket inodes a process has open.
@@ -111,9 +130,7 @@ enum DevServers {
 
     /// Claude Code itself, which listens on a port of its own in every session.
     static func isAgent(_ pid: Int32, proc: String) -> Bool {
-        guard let data = FileManager.default.contents(atPath: "\(proc)/\(pid)/cmdline"),
-            let first = data.split(separator: 0).first
-        else { return false }
+        guard let bytes = readAll("\(proc)/\(pid)/cmdline"), let first = bytes.split(separator: 0).first else { return false }
         return String(decoding: first, as: UTF8.self).split(separator: "/").last == "claude"
     }
 }
