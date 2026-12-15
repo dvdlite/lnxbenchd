@@ -17,7 +17,7 @@ enum AgentHookCommands {
     /// Records the tab's state. Written via a temp file and a rename so
     /// Workbench never reads a half-written file.
     static func writeState(_ state: AgentState) -> [String: Any] {
-        command(#"if [ -n "$BENCH_STATE_FILE" ]; then printf '\#(state.rawValue)' > "$BENCH_STATE_FILE.tmp" && mv -f "$BENCH_STATE_FILE.tmp" "$BENCH_STATE_FILE"; fi"#)
+        command(#"if [ -n "$BENCH_STATE_FILE" ]; then printf '\#(state.rawValue)' > "$BENCH_STATE_FILE.$$.tmp" && mv -f "$BENCH_STATE_FILE.$$.tmp" "$BENCH_STATE_FILE"; fi"#)
     }
 
     /// Back to working once a tool finishes, unless the tab is waiting on
@@ -26,12 +26,12 @@ enum AgentHookCommands {
     /// one is still asking, and that one has to stay on screen. The
     /// command being asked about is in the saved permission event; a
     /// finished tool whose event has the same command is the one allowed.
-    nonisolated(unsafe) static let workingAfterTool = command(#"if [ -n "$BENCH_STATE_FILE" ]; then e=$(cat); q="$BENCH_STATE_FILE.question.json"; if [ "$(cat "$BENCH_STATE_FILE" 2>/dev/null)" = waiting ] && [ -f "$q" ]; then c=$(sed -nE 's/.*"tool_input":\{"command":("([^"\\]|\\.)*").*/\1/p' "$q" | head -n 1); case "$e" in *"\"command\":$c"*) ;; *) exit 0 ;; esac; fi; printf 'working' > "$BENCH_STATE_FILE.tmp" && mv -f "$BENCH_STATE_FILE.tmp" "$BENCH_STATE_FILE"; fi"#)
+    nonisolated(unsafe) static let workingAfterTool = command(#"if [ -n "$BENCH_STATE_FILE" ]; then e=$(cat); q="$BENCH_STATE_FILE.question.json"; if [ "$(cat "$BENCH_STATE_FILE" 2>/dev/null)" = waiting ] && [ -f "$q" ]; then c=$(sed -nE 's/.*"tool_input":\{"command":("([^"\\]|\\.)*").*/\1/p' "$q" | head -n 1); case "$e" in *"\"command\":$c"*) ;; *) exit 0 ;; esac; fi; printf 'working' > "$BENCH_STATE_FILE.$$.tmp" && mv -f "$BENCH_STATE_FILE.$$.tmp" "$BENCH_STATE_FILE"; fi"#)
 
     /// Saves the event's JSON as `<tab id>.<event>.json`, via a temp file
     /// and a rename like `writeState`.
     static func saveEvent(_ event: String) -> [String: Any] {
-        command(#"if [ -n "$BENCH_STATE_FILE" ]; then cat > "$BENCH_STATE_FILE.\#(event).tmp" && mv -f "$BENCH_STATE_FILE.\#(event).tmp" "$BENCH_STATE_FILE.\#(event).json"; fi"#)
+        command(#"if [ -n "$BENCH_STATE_FILE" ]; then cat > "$BENCH_STATE_FILE.\#(event).$$.tmp" && mv -f "$BENCH_STATE_FILE.\#(event).$$.tmp" "$BENCH_STATE_FILE.\#(event).json"; fi"#)
     }
 
     /// Records the session that just started as the tab's own.
@@ -119,16 +119,26 @@ enum ClaudeHooks {
 
     private typealias Hook = AgentHookCommands
 
+    private static let askFiles = #"d=$(dirname "$BENCH_STATE_FILE"); n="$(basename "$BENCH_STATE_FILE").ask-*.json""#
+    private static let toolUseID = #"id=$(printf '%s' "$e" | sed -nE 's/.*"tool_use_id": *"([A-Za-z0-9_-]+)".*/\1/p' | head -n 1)"#
+    nonisolated(unsafe) static let saveAsk = Hook.command(#"if [ -n "$BENCH_STATE_FILE" ]; then e=$(cat); "# + toolUseID
+        + #"; if [ -n "$id" ]; then f="$BENCH_STATE_FILE.ask-$id.json"; printf '%s' "$e" > "$f.$$.tmp" && mv -f "$f.$$.tmp" "$f"; fi; fi"#)
+    nonisolated(unsafe) static let forgetAsks = Hook.command(#"if [ -n "$BENCH_STATE_FILE" ]; then "# + askFiles
+        + #"; find "$d" -maxdepth 1 -name "$n" -delete 2>/dev/null; fi; exit 0"#)
+    nonisolated(unsafe) static let workingUnlessAsking = Hook.command(#"if [ -n "$BENCH_STATE_FILE" ]; then e=$(cat); "# + toolUseID
+        + #"; if [ -n "$id" ]; then rm -f "$BENCH_STATE_FILE.ask-$id.json"; fi; "# + askFiles
+        + #"; s=working; if [ -n "$(find "$d" -maxdepth 1 -name "$n" 2>/dev/null | head -n 1)" ]; then s=waiting; fi; printf '%s' "$s" > "$BENCH_STATE_FILE.$$.tmp" && mv -f "$BENCH_STATE_FILE.$$.tmp" "$BENCH_STATE_FILE"; fi"#)
+
     // lnxbenchd: the `commandsChanged` hook (about the `bench` command, which
-    // lnxbenchd doesn't have), the PreModelSwitch hook and the status line
-    // are left out.
+    // lnxbenchd doesn't have), the PreModelSwitch hook, the status line and
+    // `diskAccessHint` (macOS's Full Disk Access) are left out.
     nonisolated(unsafe) static let hooks: [String: Any] = [
         "hooks": [
             "SessionStart": [[
                 "hooks": [Hook.recordSession,
                           // Also tells the state watcher, for the model and
                           // the new transcript after /clear.
-                          Hook.saveEvent("start")],
+                          Hook.saveEvent("start"), forgetAsks],
             ]],
             "SessionEnd": [[
                 "matcher": "prompt_input_exit|logout",
@@ -136,21 +146,29 @@ enum ClaudeHooks {
             ], [
                 "hooks": [Hook.clearState],
             ]],
-            "UserPromptSubmit": [["hooks": [Hook.writeState(.working), Hook.saveEvent("prompt")]]],
+            "UserPromptSubmit": [["hooks": [Hook.writeState(.working), Hook.saveEvent("prompt"), forgetAsks]]],
             // Runs before each tool, including before asking permission for it.
             "PreToolUse": [["hooks": [ignoringSubagentsDuringPicker(Hook.saveEvent("tool"))]], [
                 // These put a picker on screen without a Notification, so
                 // mark the tab as waiting for you right away.
                 "matcher": "AskUserQuestion|ExitPlanMode",
                 "hooks": [Hook.writeState(.waiting)],
+            ], [
+                "matcher": "AskUserQuestion",
+                "hooks": [saveAsk],
             ]],
             // Runs after each tool, including right after you approve one.
-            "PostToolUse": [["hooks": [ignoringSubagentsDuringPicker(Hook.writeState(.working))]]],
+            "PostToolUse": [["hooks": [ignoringSubagentsDuringPicker(workingUnlessAsking)]]],
+            "PostToolUseFailure": [[
+                // A question that failed is off screen too.
+                "matcher": "AskUserQuestion",
+                "hooks": [workingUnlessAsking],
+            ]],
             "Notification": [[
                 "matcher": "permission_prompt|elicitation_dialog",
                 "hooks": [Hook.writeState(.waiting), Hook.saveEvent("question")],
             ]],
-            "Stop": [["hooks": [Hook.writeState(.done), Hook.saveEvent("stop")]]],
+            "Stop": [["hooks": [Hook.writeState(.done), Hook.saveEvent("stop"), forgetAsks]]],
             // Wakes Bench up to see that a subagent finished.
             "SubagentStop": [["hooks": [Hook.saveEvent("agent")]]],
             // Runs right after the model changes, however it happened, so

@@ -314,11 +314,12 @@ public actor Sessions {
 
     /// True when one of Claude Code's panels (`/usage`, `/status`, `/help`
     /// and the like) covers its message box: anything typed would go to
-    /// the panel. They all end with "Esc to close".
+    /// the panel. They all end with "Esc to close" (any case).
     static func hasPanelOpen(screen: String?, driver: any AgentTerminalDriver) -> Bool {
         guard let screen, driver.messageBox(in: screen) == nil else { return false }
         let last = screen.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.suffix(3)
-        return last.contains { $0.hasSuffix("Esc to close") }
+        // Lowercase from Claude Code 2.1.341 on ("←/→ to switch · esc to close").
+        return last.contains { $0.lowercased().hasSuffix("esc to close") }
     }
 
     /// Why a message that is one of Claude Code's own commands can't be

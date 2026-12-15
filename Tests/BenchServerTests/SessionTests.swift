@@ -193,7 +193,8 @@ import Testing
     @Test func thePermissionModeIsSteppedTo() async throws {
         try await withFixture { f in
             let id = try await f.sessions.start(projectPath: f.project.path, prompt: nil)
-            let ready = try await f.waitFor(id, "the session to start") { $0.canReply }
+            // The session file comes with its first hook, a moment before its screen.
+            let ready = try await f.waitFor(id, "the session to start") { $0.canReply && $0.permissionMode != nil }
             #expect(ready.permissionMode == "manual")
             #expect(await f.sessions.setPermissionMode(.plan, in: id) == nil)
             _ = try await f.waitFor(id, "plan mode") { $0.permissionMode == "plan" }

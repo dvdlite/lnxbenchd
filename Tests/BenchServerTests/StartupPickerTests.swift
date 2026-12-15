@@ -29,6 +29,17 @@ struct StartupPickerTests {
 
         """
 
+    /// The same in Claude Code 2.1.341, which writes its hint in lowercase.
+    static let lowercaseTrustScreen = trustScreen.replacingOccurrences(
+        of: "Enter to confirm · Esc to cancel", with: "enter to confirm · esc to cancel")
+
+    @Test func readsALowercaseHint() throws {
+        let prompt = try #require(StartupPicker.prompt(in: Self.lowercaseTrustScreen))
+        #expect(prompt.question.options.map(\.label) == ["No, exit", "Yes, I trust this folder"])
+        let driver = ClaudeTerminalDriver()
+        #expect(driver.trustFolder(in: Self.lowercaseTrustScreen) == "/home/me/projects/recipes")
+    }
+
     @Test func readsTheTrustQuestionAsAPlainPicker() throws {
         let prompt = try #require(StartupPicker.prompt(in: Self.trustScreen))
         #expect(prompt.question.options.map(\.label) == ["No, exit", "Yes, I trust this folder"])

@@ -109,7 +109,7 @@ struct ClaudeHookReplayGoldenTests {
         }
     }
 
-    @Test(arguments: ["tools", "interactive"])
+    @Test(arguments: ["tools", "interactive", "parallel-questions"])
     func aRecordedSessionsHooks(session: String) throws {
         let text = try HookReplay.run(try Golden.entries("claude/hooks/\(session).jsonl"), named: session) { payload, environment in
             try fire(payload, environment: environment)

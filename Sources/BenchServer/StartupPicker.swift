@@ -3,7 +3,7 @@ import Foundation
 
 /// A picker Claude Code shows in its terminal before the session starts,
 /// read off the screen: options with the cursor (`❯`) on one of them, and
-/// "Enter to …" on the last line. The driver knows the trust question by
+/// "Enter to …" (any case) on the last line. The driver knows the trust question by
 /// its words; this is for the ones it doesn't know, so the app gets a
 /// question card to answer instead of a pointer to tmux. Only asked while
 /// no hook has run, when nothing else can be on screen.
@@ -13,7 +13,8 @@ enum StartupPicker {
             String(line.reversed().drop { $0.isWhitespace }.reversed())
         }
         guard let footer = lines.lastIndex(where: { !$0.isEmpty }),
-            lines[footer].trimmingCharacters(in: .whitespaces).hasPrefix("Enter to ")
+            // Lowercase from Claude Code 2.1.341 on ("enter to confirm").
+            lines[footer].trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("enter to ")
         else { return nil }
         guard let cursorLine = lines[..<footer].lastIndex(where: { textColumn(ofCursorLine: $0) != nil }),
             let column = textColumn(ofCursorLine: lines[cursorLine])

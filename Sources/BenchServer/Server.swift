@@ -459,7 +459,13 @@ final actor Connection {
                 logger.error("couldn't resume a session: \(error)")
                 await send(.problem("Couldn't start Claude: \(error)"))
             }
-        case .newClaudeTab(let projectID, let prompt):
+        case .newClaudeTab(let projectID, let prompt, let agent):
+            // lnxbenchd runs Claude Code only and offers no other agents,
+            // so apps send nil; anything else gets a reason, not Claude.
+            if let agent, agent != .claude {
+                await send(.problem("\(server.config.name) runs Claude Code only, not \(agent.rawValue)."))
+                return true
+            }
             guard let project = server.projects.project(projectID) else {
                 await send(.problem("That project isn't on \(server.config.name) any more."))
                 return true
@@ -473,7 +479,8 @@ final actor Connection {
                 logger.error("couldn't start a tab: \(error)")
                 await send(.problem("Couldn't start Claude: \(error)"))
             }
-        case .newAgent(let parentID, let prompt, let branch, let base):
+        // `ticket` comes only from apps told about Linear (linearScopes), which lnxbenchd doesn't offer.
+        case .newAgent(let parentID, let prompt, let branch, let base, _):
             do {
                 let started = try await server.startAgent(parentID: parentID, prompt: prompt, branch: branch, base: base)
                 await send(.started(projectID: started.project, sessionID: started.tab))

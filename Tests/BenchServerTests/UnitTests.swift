@@ -308,6 +308,12 @@ struct TerminalOnlyCommandTests {
           For more help: https://code.claude.com/docs/en/overview
           ←/→ to switch · Esc to close
         """
+    /// Claude Code 2.1.341 writes its hints in lowercase.
+    static let helpPanelLowercase = """
+          For more help: https://code.claude.com/docs/en/overview
+          Something else? Use /feedback to report bugs or request features.
+          ←/→ to switch · esc to close
+        """
     static let closed = """
         ────────────────────────────────────────────────────────────────────────
         ❯ 
@@ -319,6 +325,7 @@ struct TerminalOnlyCommandTests {
         let driver = ClaudeTerminalDriver()
         #expect(Sessions.hasPanelOpen(screen: Self.usagePanel, driver: driver))
         #expect(Sessions.hasPanelOpen(screen: Self.helpPanel, driver: driver))
+        #expect(Sessions.hasPanelOpen(screen: Self.helpPanelLowercase, driver: driver))
         #expect(!Sessions.hasPanelOpen(screen: Self.closed, driver: driver))
         #expect(!Sessions.hasPanelOpen(screen: nil, driver: driver))
     }

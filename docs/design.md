@@ -129,6 +129,10 @@ That is code execution as the host's user: **treat a token like an SSH key**.
   by its words (upstream's driver) and reads any other `❯` picker that ends in
   "Enter to …" off the screen, so the app gets a question card either way.
   If neither matches, the tab keeps showing the `tmux attach` command.
+- **Claude Code's wording changes.** From 2.1.341 its key hints are lowercase
+  ("enter to confirm", "esc to close"), which broke every check that read
+  them. Match hint text without regard to case, and keep a screen from the
+  version that changed in the tests.
 - **Not every picker is numbered.** Some confirmations are `❯ No / Yes`,
   starting on No, so Return answers No. Allow moves to Yes, checks the
   screen, then presses Return.

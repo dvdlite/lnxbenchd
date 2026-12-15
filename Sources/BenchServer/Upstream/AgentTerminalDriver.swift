@@ -101,7 +101,7 @@ nonisolated struct StartupPrompt: Sendable {
     /// True when a screen shows the cursor on the line with these words.
     static func cursorIsOn(_ words: String, in screen: String?) -> Bool {
         screen?.components(separatedBy: "\n").contains { line in
-            (line.contains("❯") || line.contains("›")) && line.contains(words)
+            (line.contains("❯") || line.contains("›") || line.hasPrefix("> ")) && line.contains(words)
         } ?? false
     }
 }

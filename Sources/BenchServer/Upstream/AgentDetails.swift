@@ -49,6 +49,10 @@ struct AgentDetails: Equatable, Sendable {
     var transcriptPath: String?
     /// The questions of its last AskUserQuestion call, and when it was made.
     var askedQuestions: [CompanionQuestion]?
+    /// The oldest AskUserQuestion call not answered yet, when Claude made
+    /// several at once. That's the one on screen; `askedQuestions` holds
+    /// the newest.
+    var pendingQuestions: [CompanionQuestion]?
     var toolAt: Date?
     /// When Claude Code last started and finished compacting.
     var compactAt: Date?
@@ -64,8 +68,8 @@ struct AgentDetails: Equatable, Sendable {
 
     /// The multiple-choice questions on screen, while it waits on them.
     var questions: [CompanionQuestion]? {
-        guard state == .waiting, tool == .question, let askedQuestions, !askedQuestions.isEmpty else { return nil }
-        return askedQuestions
+        guard state == .waiting, tool == .question, let asked = pendingQuestions ?? askedQuestions, !asked.isEmpty else { return nil }
+        return asked
     }
 
     /// True between compacting starting and finishing. Anything Claude
@@ -134,6 +138,8 @@ final class StateReader: @unchecked Sendable {
         var all: [UUID: AgentDetails] = [:]
         // After /clear the transcript changes, so use the newest file's path.
         var transcriptDates: [UUID: Date] = [:]
+        // Unanswered AskUserQuestion calls, and when each was made.
+        var asks: [UUID: [(at: Date, questions: [CompanionQuestion])]] = [:]
         for file in files {
             let name = file.lastPathComponent
             guard let id = UUID(uuidString: String(name.prefix(36))) else { continue }
@@ -150,7 +156,13 @@ final class StateReader: @unchecked Sendable {
                         transcriptDates[id] = modified ?? .distantPast
                     }
                 }
-                switch name.dropFirst(37).dropLast(5) {
+                let event = name.dropFirst(37).dropLast(5)
+                if event.hasPrefix("ask-") {
+                    if let questions = Self.questions(in: json) {
+                        asks[id, default: []].append((modified ?? .distantPast, questions))
+                    }
+                }
+                switch event {
                 case "prompt":
                     details.prompt = (json["prompt"] as? String).map(Self.oneLine)
                     details.promptAt = modified
@@ -208,6 +220,13 @@ final class StateReader: @unchecked Sendable {
                 }
             }
             all[id] = details
+        }
+        // The terminal shows Claude's questions in the order it asked them.
+        // One saved before your latest prompt is left over from a turn
+        // that ended without answering it.
+        for (id, list) in asks {
+            let promptAt = all[id]?.promptAt ?? .distantPast
+            all[id]?.pendingQuestions = list.filter { $0.at >= promptAt }.min { $0.at < $1.at }?.questions
         }
         // Pickers don't send a Notification with words of their own (a
         // generic "needs your permission" can follow a few seconds later).

@@ -6,8 +6,9 @@ Birchler; the licence is in `Licenses/workbench.txt`. Upstream's
 files carry no per-file headers.
 
 - Upstream: https://github.com/mattbirchler/workbench
-- Upstream commit: a8a40387b8ef5cd179dfe18b3ba5a5183493fa94 (2026-11-26, v0.10.2-70)
-- Copied on: 2026-11-25; updated 2026-11-26 (upstream changes applied as a patch)
+- Upstream commit: 289ef99b49f5c8b8abb732c80fbb25fbb6bf8f49 (2026-12-15, v0.15-82-22)
+- Copied on: 2026-11-25; updated 2026-11-26 and 2026-12-15 (upstream changes
+  applied as a patch, new files copied)
 
 `make drift` lists what upstream changed in these files since that commit.
 When you take an update, change the commit above and keep the lists below
@@ -26,6 +27,7 @@ Not copied:
 | `CertificatePin.swift` | Client-side pinning; uses `Security` (`SecTrust`) |
 | `FeedbackScreenshot.swift` | CoreGraphics/ImageIO; app feedback only |
 | `NotificationKeys.swift` | Phone keychain; uses `Security` |
+| `SessionTabs.swift` | The phone's list of a project's tabs; needs `actionText` from `UI/` |
 | `TurnChanges.swift` | Needs `TranscriptTurn` from `UI/`; used by the Mac's views only |
 | `WidgetSnapshot.swift` | The phone's widgets; keeps its picture in the keychain (`Security`) |
 
@@ -39,6 +41,7 @@ Changed (every change is a Linux build fix; behaviour is unchanged):
 | `RelayChannel.swift`, `RelayRoom.swift` | `SecRandomCopyBytes` → `SystemRandomNumberGenerator` when `Security` isn't there (both are CSPRNGs) |
 | `SecureConnection.swift` | `codes.contains(URLError.Code(rawValue:))` → `codes.contains { $0.rawValue == error.code }`, because that initialiser is failable on Linux |
 | `CrossProjectEdits.swift` | `memcmp(a.baseAddress, b.baseAddress, n) == 0` → `bytes.prefix(n).elementsEqual(…)`, because Linux's `memcmp` takes non-optional pointers |
+| `DashboardActivity.swift` | `DashboardIcons.folder` is nil on Linux: `containerURL(forSecurityApplicationGroupIdentifier:)` (app groups) doesn't exist there |
 
 Ours, not upstream: `LinuxShims.swift`.
 
@@ -55,7 +58,9 @@ Not copied: they test `UI/` code or files that weren't copied.
 `MarkdownQuoteTests`, `MarkdownTildeTests`, `MotionLevelTests`,
 `QueueStoreTests`, `RaceOutboxTests`, `SnapshotCacheTests`,
 `StatusColorTests`, `StepRunLayoutTests`, `TableCopyTests`,
-`TurnChangesTests`.
+`TurnChangesTests`, `BenchSymbolTests`, `FoldTests`, `MarkdownCodeLanguageTests`,
+`MarkdownFindTests`, `QueuedPasteTests`, `SessionTabsTests`, `ShortTokensTests`,
+`UsagePaceTests`.
 
 Changed. Each change is marked in the file with a `// lnxbenchd:` comment:
 
@@ -65,6 +70,8 @@ Changed. Each change is marked in the file with a `// lnxbenchd:` comment:
 | `QueueRelayClientTests` | `import FoundationNetworking` when available |
 | `SelfSignedCertificateTests` | Crypto import; the three tests that need `Security`/`CertificatePin` sit in `#if canImport(Security)` |
 | `ClaudeTranscriptGoldenTests`, `CodexTranscriptGoldenTests` | The turn-grouping golden (`TranscriptTurn`, in `UI/`) sits in `#if canImport(SwiftUI)`; the message-parsing goldens all run |
+| `AntigravityTranscriptGoldenTests` | The same, and the two checks on `TurnChanges` (in `UI/`) |
+| `CodexLimitTests` | `warningsShowOncePerPoint` (`TranscriptTurn`) and `linksInTheMessageAreLinks` (`AlertRow`), both in `UI/`, sit in `#if canImport(SwiftUI)` |
 | `CommandRunTests`, `ShellRunTests` | Tests using `TranscriptTurn` or `Outbox` (in `UI/`) sit in `#if canImport(SwiftUI)` |
 | `CodeColorsTests` | `codeTextKeepsTheWholeText` (`codeText`, in `UI/`) sits in `#if canImport(SwiftUI)` |
 | `ModelPickerTests` | Three asserts on `usesLimitsFaster(model:switching:)` (in `UI/`) sit in `#if canImport(SwiftUI)` |
@@ -72,4 +79,4 @@ Changed. Each change is marked in the file with a `// lnxbenchd:` comment:
 | `DashboardActivityTests` | `widgetSnapshotKnowsWhenItLooksTheSameAndWhenItIsOld` sits in `#if canImport(Security)` (WidgetSnapshot isn't copied) |
 | `BenchCommandTests` | `readmeMentionsEveryCommand` sits in `#if false`, because it reads upstream's own README |
 
-Result on Linux (Swift 6.4.3, x86_64): 425 tests in 51 suites pass.
+Result on Linux (Swift 6.4.3, x86_64): 575 tests in 62 suites pass.
