@@ -70,7 +70,8 @@ Leave projects out for now: you'll add them from Workbench in step 6.
 Optional, with the reasons in `config.example.toml`: `name`, `push_relay`
 (phone notifications; `"off"` sends nothing out), `dashboard`,
 `trust_project_folders` (say yes to Claude Code's "trust this folder?" for
-you), `claude_command`, `tmux_socket`, `state_dir`.
+you), `[[shortcut]]` and `dev_button` (commands the apps can start, like a
+dev server), `claude_command`, `tmux_socket`, `state_dir`.
 
 Check: `lnxbenchd doctor`. Every line should be ✓ (ImageMagick may be ✗;
 it's optional; "projects: none yet" is fine). It checks the config, the state folder, each project, git,

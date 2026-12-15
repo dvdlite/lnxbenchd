@@ -35,6 +35,37 @@ public struct Config: Sendable, Equatable {
     /// Say yes for you when Claude Code asks whether to trust a project's
     /// folder in a new tab (D-016). Off: the app shows the question.
     public var trustProjectFolders: Bool
+    /// Tab shortcuts the apps can run and stop, like a dev server (D-018).
+    public var shortcuts: [ShortcutConfig]
+    /// The Mac's dev server button: "npm run dev" and the like, in
+    /// JavaScript projects whose package.json has a dev script.
+    public var devButton: Bool
+
+    /// A command a client can start in its own tab, and stop.
+    public struct ShortcutConfig: Sendable, Equatable {
+        public var name: String
+        public var command: String
+        /// An SF Symbol for the button.
+        public var symbol: String
+        /// Only in this project, by path or name (and its worktrees). Nil: every project.
+        public var project: String?
+        /// Only in projects that have this file or folder, like "package.json".
+        public var requiredFile: String?
+        /// Don't start another while one is still running, which suits dev servers.
+        public var reuse: Bool
+
+        public init(
+            name: String, command: String, symbol: String = "terminal", project: String? = nil,
+            requiredFile: String? = nil, reuse: Bool = false
+        ) {
+            self.name = name
+            self.command = command
+            self.symbol = symbol
+            self.project = project
+            self.requiredFile = requiredFile
+            self.reuse = reuse
+        }
+    }
 
     public struct ProjectConfig: Sendable, Equatable {
         /// Absolute, with `~` expanded.
@@ -56,7 +87,8 @@ public struct Config: Sendable, Equatable {
         trustedProxies: [String] = [], stateDirectory: URL, projects: [ProjectConfig] = [],
         claudeCommand: String = "claude", tmuxSocket: String = Config.defaultTmuxSocket,
         claudeConfigDirectory: URL = Config.defaultClaudeConfigDirectory, pushRelay: URL? = nil,
-        dashboard: DashboardLevel = .counts, trustProjectFolders: Bool = false
+        dashboard: DashboardLevel = .counts, trustProjectFolders: Bool = false, shortcuts: [ShortcutConfig] = [],
+        devButton: Bool = true
     ) {
         self.name = name
         self.publicHost = publicHost
@@ -71,6 +103,8 @@ public struct Config: Sendable, Equatable {
         self.pushRelay = pushRelay
         self.dashboard = dashboard
         self.trustProjectFolders = trustProjectFolders
+        self.shortcuts = shortcuts
+        self.devButton = devButton
     }
 }
 
@@ -168,7 +202,16 @@ extension Config {
                 ?? defaultClaudeConfigDirectory,
             pushRelay: relay,
             dashboard: dashboard,
-            trustProjectFolders: file.trust_project_folders ?? false
+            trustProjectFolders: file.trust_project_folders ?? false,
+            shortcuts: try (file.shortcut ?? []).map { shortcut in
+                let name = shortcut.name.trimmingCharacters(in: .whitespaces)
+                let command = shortcut.command.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, !command.isEmpty else { throw ConfigError.invalid("a shortcut needs a name and a command") }
+                return ShortcutConfig(
+                    name: name, command: command, symbol: shortcut.symbol ?? "terminal", project: shortcut.project.map(Paths.expand),
+                    requiredFile: shortcut.required_file, reuse: shortcut.reuse ?? false)
+            },
+            devButton: file.dev_button ?? true
         )
     }
 
@@ -195,7 +238,18 @@ extension Config {
         var push_relay: String?
         var dashboard: String?
         var trust_project_folders: Bool?
+        var dev_button: Bool?
         var project: [Project]?
+        var shortcut: [Shortcut]?
+
+        struct Shortcut: Decodable {
+            var name: String
+            var command: String
+            var symbol: String?
+            var project: String?
+            var required_file: String?
+            var reuse: Bool?
+        }
 
         struct Project: Decodable {
             var path: String

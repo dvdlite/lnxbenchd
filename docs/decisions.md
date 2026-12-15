@@ -167,7 +167,8 @@ lnxbenchd offers `placement`, `artifacts`, `day` and `previews`, as the Mac does
   because of where its project sits in a sidebar.
 - **Day:** upstream's day reader and wait log, over every project and
   worktree lnxbenchd lists. Agents' worktrees that are gone aren't listed
-  (the Mac keeps closed ones), and there's no cost line.
+  (the Mac keeps closed ones). Today's cost line comes from the Usage
+  page's ledger (D-018).
 - **Artifacts:** upstream's reader of Claude's published pages, from the
   project's transcripts.
 - **Dev servers and previews:** ports listening under a tab are found in
@@ -177,3 +178,26 @@ lnxbenchd offers `placement`, `artifacts`, `day` and `previews`, as the Mac does
   only ports found under a tab are connected, nothing else on the host. A
   paired device can already run commands as the host's user, so this
   doesn't widen what a token allows.
+
+## D-018 Shortcuts, side questions, send tasks and the Usage page — DECIDED 2026-12-15
+lnxbenchd offers `shortcuts`, `sideQuestions`, `sendTasks` and `usage`:
+- **Shortcuts** are `[[shortcut]]` blocks in `config.toml` (name, command,
+  optional symbol, project, required file, reuse), since the Mac keeps its
+  own in its settings, plus the Mac's dev server button (`dev_button`, on by
+  default: `npm run dev` and the like where package.json has a dev script).
+  A client can only run commands the config lists. Each runs in its own
+  tmux session (`shell-<id>`) on lnxbenchd's socket, in the project's
+  folder through the login shell; stopping one ends that session. Their
+  ports count as the project's dev servers, so previews reach them.
+- **Side questions** (`/btw`) run upstream's one-off `claude -p` on a
+  forked, unsaved copy of the tab's conversation, with hooks off; a tool
+  call kills the run before it happens. **They use the plan**, mostly from
+  the prompt cache. Not counted in the Usage ledger.
+- **Send tasks** asks Haiku once (upstream's one-shot `claude -p`, no tools,
+  no settings, no session saved) to split a message into tasks for the
+  configured projects, then starts an agent on its own branch for each
+  task kept. **The split uses the plan.** Linear tickets aren't picked up.
+- **Usage page:** upstream's ledger of every transcript in Claude's folder,
+  priced at API rates, its daily totals saved in the state directory, read
+  again at most every 10 minutes while a client shows it. How Claude Code
+  is billed (plan or API key) isn't said.

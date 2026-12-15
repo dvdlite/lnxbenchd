@@ -54,6 +54,8 @@ public actor Sessions {
     nonisolated let pictures: Pictures
     /// When tabs sat on a permission prompt, for the day timeline.
     nonisolated let waitLog: WaitLog
+    /// `/btw` side questions, one per tab.
+    nonisolated let sideQuestions = SideQuestions()
     let driver = ClaudeTerminalDriver()
     private let reader = StateReader()
     private let agentReader = AgentReader()
@@ -139,6 +141,8 @@ public actor Sessions {
         usageReader.keep(paths: transcripts)
         for (id, tab) in fresh { waitLog.note(tab: id, project: Projects.id(for: tab.tab.projectPath), details: tab.details) }
         trusted.formIntersection(live.keys)
+        await sideQuestions.forget(except: Set(live.keys))
+        shells = await tmux.shells()
         if Date.now.timeIntervalSince(portsRead) > 3 { scanPorts() }
         if trustsProjectFolders { trustProjectFolders() }
     }
@@ -147,13 +151,64 @@ public actor Sessions {
 
     // MARK: Dev servers
 
-    /// Ports listening under each tab, read at most every few seconds.
+    /// Ports listening under each tab (Claude's and shortcuts'), read at
+    /// most every few seconds.
     private var ports: [UUID: [Int]] = [:]
     private var portsRead = Date.distantPast
+    /// Shortcut tabs, as tmux last listed them.
+    private var shells: [UUID: Tmux.Shell] = [:]
 
     private func scanPorts() {
-        ports = DevServers.scan(panes: live.compactMapValues(\.pid))
+        ports = DevServers.scan(panes: live.compactMapValues(\.pid).merging(shells.compactMapValues(\.pid)) { a, _ in a })
         portsRead = .now
+    }
+
+    /// Asks a `/btw` side question about a tab's conversation (D-018).
+    /// Returns why it can't.
+    func askSideQuestion(_ question: String, id: UUID, in tabID: UUID) async -> String? {
+        guard let tab = live[tabID] else { return "That session has ended." }
+        let transcript = transcriptPath(tabID)
+        let folder = transcript.flatMap { TranscriptFolder.read(transcript: $0) } ?? tab.tab.projectPath
+        return await sideQuestions.ask(
+            question, id: id, tabID: tabID, transcript: transcript, folder: folder, model: tab.info?.usage?.model,
+            running: Self.activity(tab) == .working ? tab.details?.action : nil, launch: claudeLaunch)
+    }
+
+    /// How a one-off `claude` run starts, with its arguments after this:
+    /// through the login shell, as a tab starts Claude, so it's found the
+    /// same way.
+    nonisolated var claudeLaunch: [String] { [Self.userShell, "-lc", "exec \(claudeCommand) \"$@\"", "claude"] }
+
+    /// Reads the ports again now, for tests that can't wait a few seconds.
+    func rescanPortsForTests() { scanPorts() }
+
+    // MARK: Shortcut tabs
+
+    /// Starts a shortcut's command in a tab of its own, in a project's
+    /// folder, the way a Claude tab's shell starts.
+    func runShell(_ command: String, in projectPath: String) async throws {
+        let id = UUID()
+        try await tmux.startShell(
+            id, folder: projectPath, environment: [DevServers.environmentKey: id.uuidString],
+            command: [Self.userShell, "-lic", command], shortcut: command)
+        shells = await tmux.shells()
+        portsRead = .distantPast
+    }
+
+    /// The shortcut tabs running a command in a project's folder.
+    func shells(running command: String, in projectPath: String) -> [UUID] {
+        shells.filter { $0.value.command == command && $0.value.folder == projectPath }.map(\.key)
+    }
+
+    /// The ports a project's shortcut tabs running a command listen on.
+    func ports(ofShellsRunning command: String, in projectPath: String) -> [Int] {
+        Array(Set(shells(running: command, in: projectPath).flatMap { ports[$0] ?? [] })).sorted()
+    }
+
+    /// Ends every shortcut tab running a command in a project's folder.
+    func stopShells(running command: String, in projectPath: String) async {
+        for id in shells(running: command, in: projectPath) { await tmux.killShell(id) }
+        shells = await tmux.shells()
     }
 
     /// A project's servers, each with the tab it runs in, as the app
@@ -165,6 +220,11 @@ public actor Sessions {
         for tab in tabs {
             for port in ports[tab.tab.id] ?? [] where seen.insert(port).inserted {
                 result.append(CompanionDevServer(port: port, tabTitle: displayTitle(tab.title)))
+            }
+        }
+        for (id, shell) in shells where shell.folder == projectPath {
+            for port in ports[id] ?? [] where seen.insert(port).inserted {
+                result.append(CompanionDevServer(port: port, tabTitle: shell.command))
             }
         }
         return result.sorted { $0.port < $1.port }

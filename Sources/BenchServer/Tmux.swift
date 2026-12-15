@@ -84,6 +84,50 @@ struct Tmux: Sendable {
         return panes
     }
 
+    // MARK: Shortcut tabs
+
+    /// A shortcut's tmux session: `shell-<id>`, apart from Claude's tabs.
+    static func shellName(_ id: UUID) -> String { "shell-\(id.uuidString)" }
+
+    /// A shortcut tab as tmux has it: its process, folder and command.
+    struct Shell: Sendable, Equatable {
+        var pid: Int32?
+        var folder: String
+        var command: String
+    }
+
+    /// Starts a shortcut's command in a session of its own. The command is
+    /// kept as a user option, so it's known again after lnxbenchd restarts.
+    func startShell(_ id: UUID, folder: String, environment: [String: String], command: [String], shortcut: String) async throws {
+        var arguments = ["new-session", "-d", "-s", Self.shellName(id), "-c", folder, "-x", "200", "-y", "50"]
+        for (key, value) in environment.sorted(by: { $0.key < $1.key }) { arguments += ["-e", "\(key)=\(value)"] }
+        arguments += command
+        let startsServer = !(await isServerRunning())
+        let result = await run(arguments, startsServer: startsServer)
+        guard result.status == 0 else { throw TmuxError.failed(result.error) }
+        if startsServer { _ = await run(["set-option", "-s", "extended-keys", "on"]) }
+        _ = await run(["set-option", "-t", Self.shellName(id), "@bench_shortcut", shortcut])
+    }
+
+    /// Every shortcut tab tmux has.
+    func shells() async -> [UUID: Shell] {
+        let result = await run(["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}\t#{session_path}\t#{@bench_shortcut}"])
+        guard result.status == 0 else { return [:] }
+        var shells: [UUID: Shell] = [:]
+        for line in result.output.split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
+            guard parts.count == 4, parts[0].hasPrefix("shell-"), let id = UUID(uuidString: String(parts[0].dropFirst(6))),
+                shells[id] == nil
+            else { continue }
+            shells[id] = Shell(pid: Int32(parts[1]), folder: String(parts[2]), command: String(parts[3]))
+        }
+        return shells
+    }
+
+    func killShell(_ id: UUID) async {
+        _ = await run(["kill-session", "-t", Self.shellName(id)])
+    }
+
     /// The visible screen, as text.
     func screen(_ tabID: UUID) async -> String? {
         let result = await run(["capture-pane", "-p", "-t", Self.name(tabID) + ":"])

@@ -6,7 +6,8 @@ extension Server {
     /// (`ClientMessage.day`): today (0) or up to a week back. After
     /// upstream's `DayActivity.companionDay`, on lnxbenchd's projects and
     /// tabs. Agents' worktrees that are gone aren't listed (the Mac keeps
-    /// closed ones), and there's no cost line.
+    /// closed ones). Today's has the cost at API prices, from the Usage
+    /// page's ledger, as of its last read.
     func companionDay(daysBack: Int, now: Date = .now) async -> CompanionDay {
         let back = min(max(daysBack, 0), 7)
         let calendar = Calendar.current
@@ -27,8 +28,9 @@ extension Server {
                 isWorking: back == 0 && project.activity == .working, isWaiting: back == 0 && project.activity == .waiting,
                 isClosed: false)
         }
+        let cost = back == 0 ? await usage.cost(since: start) : 0
         return CompanionDay(
-            daysBack: back, start: start, readAt: now, rows: rows,
+            daysBack: back, start: start, readAt: now, rows: rows, cost: cost >= 0.01 ? cost : nil,
             projectCount: Set(worked.map { $0.parentID ?? $0.id }).count)
     }
 }

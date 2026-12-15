@@ -48,6 +48,23 @@ listen = "127.0.0.1:48800"
 # settings and hooks can run commands. Off by default.
 # trust_project_folders = false
 
+# The Mac's dev server button: in JavaScript projects whose package.json has a
+# dev script, a shortcut that runs it ("npm run dev", "pnpm run dev", ...).
+# dev_button = true
+
+# Tab shortcuts: commands Workbench can start and stop in a project, each in
+# its own tab on this host, like a dev server or a watcher. Only commands
+# listed here can be run. Their ports show as the project's dev servers and
+# can be previewed. Each looks like:
+#
+# [[shortcut]]
+# name = "Watch"
+# command = "make watch"
+# symbol = "hammer.fill"        # an SF Symbol; default "terminal"
+# project = "~/src/myapp"       # only this project (path or name); default every project
+# required_file = "Makefile"    # only projects that have this file
+# reuse = true                  # don't start another while one runs
+
 # lnxbenchd's own tmux server (tmux -L <name>), where agents run. Attach to one
 # with: tmux -L lnxbenchd attach -t bench-<session id>
 # tmux_socket = "lnxbenchd"

@@ -23,6 +23,8 @@ public struct Server: Sendable {
     public let repos: Repos
     /// Reads session files for the day timeline, keeping its place in each.
     let dayReader = DayReader()
+    /// Token use priced at API rates, for the Usage page.
+    let usage: UsageLedger
     /// Pictures in conversations, made small for phones.
     let previews = ImagePreviews()
     /// Phones that want notifications, and what tells them.
@@ -44,7 +46,8 @@ public struct Server: Sendable {
         CompanionFeature.slashCommands, CompanionFeature.planUsage, CompanionFeature.branchControls,
         CompanionFeature.codeReview, CompanionFeature.notificationPrefs,
         CompanionFeature.imagePreviews, CompanionFeature.editFiles, CompanionFeature.placement,
-        CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.previews,
+        CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.previews, CompanionFeature.usage,
+        CompanionFeature.shortcuts, CompanionFeature.sideQuestions, CompanionFeature.sendTasks,
     ]
     /// What this server offers: `features`, with the lock screen dashboard
     /// unless it's turned off, and adding projects and the project menu
@@ -78,9 +81,11 @@ public struct Server: Sendable {
             stateDirectory: config.stateDirectory, tmuxSocket: config.tmuxSocket, claudeCommand: config.claudeCommand,
             claudeHome: config.claudeConfigDirectory, trustsProjectFolders: config.trustProjectFolders)
         repos = Repos(stateDirectory: config.stateDirectory)
+        usage = UsageLedger(stateDirectory: config.stateDirectory, claudeHome: config.claudeConfigDirectory)
         projects = Projects(
             config.projects, sessions: sessions, worktrees: WorktreeStore(stateDirectory: config.stateDirectory), repos: repos,
             settings: ProjectSettings(stateDirectory: config.stateDirectory))
+        projects.setShortcuts(config.shortcuts, devButton: config.devButton)
         pushDevices = PushDevices(stateDirectory: config.stateDirectory)
         notifier = Notifier(
             devices: pushDevices, pairedDevices: devices, relay: config.pushRelay.map(PushRelay.init),
@@ -109,6 +114,7 @@ public struct Server: Sendable {
             do {
                 let config = try Config.load(path: path)
                 let change = projects.replace(with: config.projects)
+                projects.setShortcuts(config.shortcuts, devButton: config.devButton)
                 for added in change.added { logger.info("project added", metadata: ["path": .string(added)]) }
                 for removed in change.removed { logger.info("project removed", metadata: ["path": .string(removed)]) }
                 let before = dashboardLevel.withLock { level in
@@ -351,6 +357,9 @@ final actor Connection {
     private var lastIcons: [UUID: Data]?
     private var closing = false
     private var lastPlanUsage: PlanUsage?
+    /// The Usage page as last sent, and when it was last looked at.
+    private var lastUsage: CompanionUsage?
+    private var usageChecked = Date.distantPast
     /// Projects whose Changes panel this client has open, and what it was sent.
     private var watchingChanges: [UUID: ChangesSnapshot?] = [:]
     /// Projects whose files this client has open, and what it was sent.
@@ -359,6 +368,8 @@ final actor Connection {
     private var watching: Set<UUID> = []
     /// Its previews' tunnel streams, once it opens one.
     private var previews: PreviewTunnels?
+    /// The side question last sent for each conversation it watches.
+    private var sentSideQuestions: [UUID: SideQuestion] = [:]
     /// Its own, so what's new is new to this client.
     private let transcripts = TranscriptStreamer(
         // Commands and what they print (/rename, /context, ...), as cards; more
@@ -432,6 +443,14 @@ final actor Connection {
             if features.contains(CompanionFeature.planUsage) {
                 lastPlanUsage = await sessions.planUsage()
                 await send(.planUsage(lastPlanUsage))
+            }
+            if features.contains(CompanionFeature.usage) {
+                // What's known now, then the latest once read.
+                lastUsage = await server.usage.companionUsage()
+                await send(.usage(lastUsage))
+                await server.usage.refresh(ifOlderThan: 60)
+                usageChecked = .now
+                await sendUsage(onlyIfChanged: true)
             }
         case .watchTranscript(let sessionID):
             await watch(sessionID)
@@ -695,6 +714,84 @@ final actor Connection {
             await previews?.receive(frame)
         case .day(let daysBack):
             await send(.day(await server.companionDay(daysBack: daysBack)))
+        case .askSideQuestion(let sessionID, let id, let question):
+            guard features.contains(CompanionFeature.sideQuestions) else { return true }
+            if let problem = await sessions.askSideQuestion(question, id: id, in: sessionID) {
+                await send(
+                    .sideQuestion(
+                        sessionID: sessionID, question: SideQuestion(id: id, question: question, state: .failed, problem: problem)))
+            } else {
+                logger.info("asked a side question", metadata: ["session": .string(sessionID.uuidString)])
+                await sendSideQuestions()
+            }
+        case .dismissSideQuestion(let sessionID, let id):
+            guard features.contains(CompanionFeature.sideQuestions) else { return true }
+            await sessions.sideQuestions.dismiss(tabID: sessionID, id: id)
+            await sendSideQuestions()
+        case .splitTasks(let message):
+            guard features.contains(CompanionFeature.sendTasks) else { return true }
+            let configured = server.projects.projects
+            let projects = TaskSplitter.projects(configured)
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            let paths = Dictionary(configured.map { (Projects.id(for: $0.path), $0.path) }, uniquingKeysWith: { first, _ in first })
+            let launch = sessions.claudeLaunch, folder = server.config.stateDirectory.appendingPathComponent("one-shot")
+            // Its own task: Claude takes a few seconds, and other requests shouldn't wait.
+            Task {
+                var result = TaskSplitResult(message: message, tasks: [], projects: projects, existingBranches: [:])
+                switch await TaskSplitter.split(message, projects: projects, paths: paths, launch: launch, folder: folder) {
+                case .success(let tasks):
+                    result.tasks = tasks
+                    // Every project's branches, so a task moved to another
+                    // project on the phone can be checked there too.
+                    for project in projects {
+                        if let path = paths[project.id] {
+                            result.existingBranches[project.id] = Array(await TaskSplitter.existingBranches(path))
+                        }
+                    }
+                case .failure(let failure):
+                    result.problem = failure.message
+                }
+                await self.send(.taskSplit(result))
+            }
+        case .startTasks(let tasks):
+            guard features.contains(CompanionFeature.sendTasks) else { return true }
+            Task {
+                var failures: [UUID: String] = [:]
+                for task in tasks {
+                    guard let projectID = task.projectID, self.server.projects.configured(projectID) != nil else {
+                        failures[task.id] = "This project is no longer on \(self.server.config.name)."
+                        continue
+                    }
+                    do {
+                        _ = try await self.server.startAgent(
+                            parentID: projectID, prompt: task.prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                            branch: task.branch.trimmingCharacters(in: .whitespaces), base: nil)
+                        self.server.projects.noteUse(projectID)
+                    } catch {
+                        failures[task.id] = "\(error)"
+                    }
+                }
+                self.logTasks(started: tasks.count - failures.count, of: tasks.count)
+                await self.send(.tasksStarted(failures: failures))
+                await self.sendProjects()
+            }
+        case .runShortcut(let projectID, let shortcutID):
+            guard let found = server.projects.shortcuts(for: projectID), let shortcut = found.list.first(where: { $0.id == shortcutID })
+            else { return true }
+            if shortcut.reuses, !(await sessions.shells(running: shortcut.command, in: found.path)).isEmpty { return true }
+            do {
+                try await sessions.runShell(shortcut.command, in: found.path)
+                logger.info("ran a shortcut", metadata: ["project": .string(found.path), "shortcut": .string(shortcut.name)])
+            } catch {
+                await send(.problem("Couldn't run \(shortcut.name): \(error)"))
+            }
+            await sendProjects()
+        case .stopShortcut(let projectID, let shortcutID):
+            guard let found = server.projects.shortcuts(for: projectID), let shortcut = found.list.first(where: { $0.id == shortcutID })
+            else { return true }
+            await sessions.stopShells(running: shortcut.command, in: found.path)
+            logger.info("stopped a shortcut", metadata: ["project": .string(found.path), "shortcut": .string(shortcut.name)])
+            await sendProjects()
         case .pinProject(let projectID, let pinned):
             server.projects.pin(projectID, pinned)
             await sendProjects()
@@ -787,6 +884,12 @@ final actor Connection {
             await sendIcons(onlyIfChanged: true)
             await followTranscripts()
             await followRepos()
+            await sendSideQuestions()
+            if features.contains(CompanionFeature.usage), now.timeIntervalSince(usageChecked) > 10 {
+                usageChecked = now
+                await server.usage.refresh(ifOlderThan: 600)
+                await sendUsage(onlyIfChanged: true)
+            }
             if features.contains(CompanionFeature.planUsage) {
                 let usage = await sessions.planUsage()
                 if usage != lastPlanUsage {
@@ -893,6 +996,30 @@ final actor Connection {
     }
 
     /// The sidebar icons, as the Mac sends them: on hello and when they change.
+    private func logTasks(started: Int, of count: Int) {
+        logger.info("started agents for tasks", metadata: ["started": .string("\(started)"), "asked": .string("\(count)")])
+    }
+
+    /// Side questions of the conversations this client watches, as they
+    /// change: asked, answered a bit more, answered, closed.
+    private func sendSideQuestions() async {
+        guard features.contains(CompanionFeature.sideQuestions) else { return }
+        for id in watching {
+            let question = await sessions.sideQuestions.question(in: id)
+            guard question != sentSideQuestions[id] else { continue }
+            sentSideQuestions[id] = question
+            await send(.sideQuestion(sessionID: id, question: question))
+        }
+        sentSideQuestions = sentSideQuestions.filter { watching.contains($0.key) }
+    }
+
+    private func sendUsage(onlyIfChanged: Bool) async {
+        let usage = await server.usage.companionUsage()
+        guard !onlyIfChanged || usage != lastUsage else { return }
+        lastUsage = usage
+        await send(.usage(usage))
+    }
+
     private func sendIcons(onlyIfChanged: Bool = false) async {
         let icons = await server.projects.icons.icons(for: server.projects.everyFolder())
         guard !onlyIfChanged || icons != lastIcons else { return }

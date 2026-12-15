@@ -22,6 +22,8 @@ public struct Projects: Sendable {
     /// When Claude Code last wrote a transcript in each folder, read at
     /// most every 30 s.
     private let worked: Shared<[String: (read: Date, at: Date?)]>
+    /// Tab shortcuts from the config, and whether the dev button shows.
+    private let shortcutConfig: Shared<(shortcuts: [Config.ShortcutConfig], devButton: Bool)>
 
     public init(
         _ projects: [Config.ProjectConfig], sessions: Sessions? = nil, worktrees: WorktreeStore = WorktreeStore(stateDirectory: nil),
@@ -36,6 +38,25 @@ public struct Projects: Sendable {
         external = Shared([:])
         listed = Shared([:])
         worked = Shared([:])
+        shortcutConfig = Shared(([], true))
+    }
+
+    /// Takes the shortcuts as the config file now says.
+    public func setShortcuts(_ shortcuts: [Config.ShortcutConfig], devButton: Bool) {
+        shortcutConfig.withLock { $0 = (shortcuts, devButton) }
+    }
+
+    /// The shortcuts for a project or worktree, by id.
+    func shortcuts(for id: UUID) -> (path: String, list: [Shortcut])? {
+        guard let folder = project(id), let root = root(of: id) else { return nil }
+        let config = shortcutConfig.withLock { $0 }
+        return (folder.path, Shortcut.list(for: folder.path, root: root, config: config.shortcuts, devButton: config.devButton))
+    }
+
+    private func companionShortcuts(_ path: String, root: Config.ProjectConfig) async -> [CompanionShortcut] {
+        let config = shortcutConfig.withLock { $0 }
+        let list = Shortcut.list(for: path, root: root, config: config.shortcuts, devButton: config.devButton)
+        return await Shortcut.companion(list, in: path, sessions: sessions)
     }
 
     /// A worktree of a configured project that lnxbenchd didn't make: one
@@ -193,6 +214,7 @@ public struct Projects: Sendable {
                     branch: git?.branch,
                     activity: Self.activity(of: tabs),
                     sessions: tabs,
+                    shortcuts: await companionShortcuts(project.path, root: project),
                     isGit: git != nil,
                     hasCustomName: project.name != nil && project.name != folder,
                     hasCustomIcon: await icons.hasCustomIcon(project.path),
@@ -215,6 +237,7 @@ public struct Projects: Sendable {
                         parentID: Self.id(for: project.path),
                         activity: Self.activity(of: tabs),
                         sessions: tabs,
+                        shortcuts: await companionShortcuts(worktree.path, root: project),
                         isGit: true,
                         notifiesPhone: notifies,
                         uncommittedAdditions: lines?.additions,
@@ -238,6 +261,7 @@ public struct Projects: Sendable {
                         isExternalWorktree: true,
                         activity: Self.activity(of: tabs),
                         sessions: tabs,
+                        shortcuts: await companionShortcuts(worktree.path, root: project),
                         isGit: true,
                         notifiesPhone: notifies,
                         uncommittedAdditions: lines?.additions,

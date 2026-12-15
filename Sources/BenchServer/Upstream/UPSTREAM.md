@@ -21,7 +21,18 @@ keep upstream's internal access.
 | `FileLister.swift` | `FileLister` and `FileReader` from `Bench/Git/FileListMonitor.swift` | unchanged; the FSEvents monitor left out (`Repos` reads on lnxbenchd's tick) |
 | `ArtifactLibrary.swift` | `Bench/Model/ArtifactLibrary.swift` | an enum with `load(path:claudeHome:)` and its scanner, read synchronously; one Claude folder, Claude's transcripts only; the observable cache left out |
 | `DayActivity.swift` | `DayReader` and `WaitLog` from `Bench/Model/DayActivity.swift` | the reader takes `claudeHome` and reads Claude's transcripts only; the wait log is one per server, in the state directory, behind a lock; `DayActivity` itself is `Sources/BenchServer/Day.swift`, lnxbenchd's own |
+| `UsageLedger.swift` | `ModelPrice`, `UsageTally`, `UsageBucket` and `UsageLedger` from `Bench/Model/UsageLedger.swift`; `companionUsage` from `Bench/Companion/CompanionExtras+Mac.swift`; `ModelFamily` (its name) from `Bench/Views/UsageView.swift` | an actor over one Claude folder, saved in the state directory; `refresh(ifOlderThan:)` for the Mac's pacing; background calls and the DEBUG report left out; `paysPerToken` and `provider` not said; `memmem`'s needle unwrapped for Linux |
 | `TranscriptStreamer.swift` | `Bench/Companion/TranscriptStreamer.swift` | an actor whose methods return what upstream passed to main-thread completions; Claude's format only; pictures not shrunk (`ImagePreviews` not copied) |
+
+`Sources/BenchServer/Shortcuts.swift`, `SideQuestions.swift` and `Tasks.swift`
+(lnxbenchd's, not in this folder) follow upstream's `TabShortcuts`,
+`PackageManager.devCommand` and `CompanionSnapshots.companionShortcuts`;
+`Bench/Terminal/SideQuestions.swift` and `ClaudeBackground.sideQuestion`
+(its `LineBuffer` unchanged); and `Bench/Git/TaskSplitter.swift`,
+`ClaudeBackground.oneShot`, `AgentRunner.run` and `AgentLauncher.startAll`.
+Shortcuts come from `config.toml` rather than the Mac's settings, and run
+in tmux; Linear tickets and the usage ledger's background calls are left
+out (D-018).
 
 `Sources/BenchServer/DevServers.swift` and `PreviewTunnels.swift`
 (lnxbenchd's, not in this folder) follow upstream's `Bench/Terminal/PortScanner.swift`
