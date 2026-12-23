@@ -47,7 +47,7 @@ public struct Server: Sendable {
         CompanionFeature.codeReview, CompanionFeature.notificationPrefs,
         CompanionFeature.imagePreviews, CompanionFeature.editFiles, CompanionFeature.placement,
         CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.previews, CompanionFeature.usage,
-        CompanionFeature.shortcuts, CompanionFeature.sideQuestions, CompanionFeature.sendTasks,
+        CompanionFeature.shortcuts, CompanionFeature.sideQuestions, CompanionFeature.sendTasks, CompanionFeature.fileParts,
     ]
     /// What this server offers: `features`, with the lock screen dashboard
     /// unless it's turned off, and adding projects and the project menu
@@ -582,6 +582,21 @@ final actor Connection {
                 watchingChanges[projectID] = changes
                 await send(.changes(projectID: projectID, snapshot: changes))
             }
+        case .refreshChanges(let projectID):
+            // As the Changes panel's refresh button on the Mac: fetch, then
+            // read the repo again. Its own task, since a fetch can take a while.
+            guard let project = server.projects.project(projectID) else { return true }
+            Task {
+                do {
+                    _ = try await GitClient(root: URL(fileURLWithPath: project.path)).fetch()
+                } catch {
+                    await self.send(.problem("Couldn't fetch: \(error)"))
+                }
+                guard self.watchingChanges.keys.contains(projectID) else { return }
+                let changes = await self.server.repos.changes(path: project.path, fresh: true)
+                self.watchingChanges[projectID] = changes
+                await self.send(.changes(projectID: projectID, snapshot: changes))
+            }
         case .diff(let projectID, let change):
             var lines: [DiffLine] = []
             if let project = server.projects.project(projectID) {
@@ -613,6 +628,15 @@ final actor Connection {
             {
                 await send(.fileCode(projectID: projectID, path: path, runs: runs))
             }
+        case .readFilePart(let projectID, let path, let offset, let length):
+            var part: FilePart?
+            if let project = server.projects.project(projectID) {
+                part = await server.repos.readPart(path, path: project.path, offset: offset, length: length)
+            }
+            await send(
+                .filePart(
+                    projectID: projectID, path: path, offset: offset, length: length, part: part,
+                    problem: part == nil ? "It may have been moved or deleted on \(server.config.name)." : nil))
         case .registerPush(let token, let sealed):
             server.pushDevices.register(token: token, device: device, sealed: sealed == true)
             logger.info(

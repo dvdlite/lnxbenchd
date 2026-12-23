@@ -63,6 +63,13 @@ public actor Sessions {
     private var tabs: [UUID: Tab] = [:]
     private var live: [UUID: Live] = [:]
     private var refreshed = Date.distantPast
+    /// When each tab's Claude last started, here: a tab started again
+    /// after a kill counts from then.
+    private var launched: [UUID: Date] = [:]
+    /// How long Claude has to have run for a kill to start it again. One
+    /// that ended sooner might only do it again.
+    var restartAfter: TimeInterval = 10
+    func setRestartAfter(_ seconds: TimeInterval) { restartAfter = seconds }
     /// How long a refresh is good for, so several clients share one.
     var refreshInterval: TimeInterval = 0.5
     /// Pauses between keys, for pickers to redraw.
@@ -103,15 +110,31 @@ public actor Sessions {
     // MARK: Reading
 
     /// Reads tmux and the hooks' files again, unless that was just done.
-    /// Tabs whose tmux session has gone (Claude exited) are forgotten.
+    /// Tabs whose tmux session has gone (Claude exited) are forgotten,
+    /// unless something killed Claude (`killedSession`): then it starts
+    /// again in the same tab, resuming its conversation, as upstream's
+    /// `TerminalSession.terminalChildExited` does.
     func refresh(force: Bool = false) async {
         guard force || Date.now.timeIntervalSince(refreshed) >= refreshInterval else { return }
         refreshed = .now
         guard let panes = await tmux.panes() else { return }
         let gone = tabs.keys.filter { panes[$0] == nil }
         if !gone.isEmpty {
-            for id in gone { forgetFiles(of: id) }
-            tabs = tabs.filter { panes[$0.key] != nil }
+            var restarted: Set<UUID> = []
+            for id in gone {
+                let session = killedSession(id)
+                // What the hooks said is about the Claude that's gone.
+                forgetFiles(of: id)
+                if let tab = tabs[id], let session,
+                    (try? await launch(id, projectPath: tab.projectPath, prompt: nil, resuming: session)) != nil
+                {
+                    log?("tab \(id.uuidString.prefix(8)): Claude was killed; started again, resuming its conversation")
+                    restarted.insert(id)
+                } else {
+                    launched[id] = nil
+                }
+            }
+            tabs = tabs.filter { panes[$0.key] != nil || restarted.contains($0.key) }
             save()
         }
         let details = reader.read(folder: stateFolder)
@@ -286,7 +309,7 @@ public actor Sessions {
         let trust = startupPrompt(tab)?.question
         let plan = trust == nil && details?.questions == nil ? planApproval(tab) : nil
         let activity = trust == nil ? Self.activity(tab) : .waiting
-        return CompanionSession(
+        var session = CompanionSession(
             id: id,
             title: displayTitle(tab.title),
             activity: activity,
@@ -314,6 +337,8 @@ public actor Sessions {
             command: details?.command,
             permissionMode: driver.permissionMode(in: tab.screen)?.rawValue,
             isStarting: isStarting(tab))
+        session.closing = details?.closing
+        return session
     }
 
     /// Working, waiting or finished, from the hooks. A turn that finished
@@ -358,10 +383,12 @@ public actor Sessions {
         }
     }
 
-    /// The pane's title without the working mark. tmux's own title (the
-    /// host name) until Claude Code sets one.
+    /// The pane's title without the mark Claude Code puts in front: ✳ when
+    /// idle, which iOS draws as a green emoji (upstream's `AgentTitle`), or
+    /// a spinner while it works. tmux's own title (the host name) until
+    /// Claude Code sets one.
     func displayTitle(_ title: String) -> String {
-        var text = title
+        var text = AgentTitle.withoutMark(title)
         if let first = text.unicodeScalars.first, driver.isWorkingMark(first) {
             text = String(String.UnicodeScalarView(text.unicodeScalars.dropFirst())).trimmingCharacters(in: .whitespaces)
         }
@@ -443,6 +470,9 @@ public actor Sessions {
             case .usage: return "/\(name) \(terminal). Your plan's usage is in the usage rings."
             case .resume: return "/resume \(terminal). Pick one from Past Sessions instead."
             case .status, .help, .export: return "/\(name) \(terminal)."
+            // The Mac's own, for moving a chat to another kind of agent,
+            // and only Claude runs here.
+            case .handoff: return "/handoff moves a conversation to another agent, and this host only runs Claude."
             }
         }
         // Pickers when nothing follows the command.
@@ -493,6 +523,22 @@ public actor Sessions {
         live[id]?.details?.transcriptPath ?? recordedTranscript(id)
     }
 
+    /// The conversation of a tab whose Claude was ended by something
+    /// outside it, like a `pkill` that matched too much, to resume. Claude
+    /// removes its session record when you quit it, so one still there
+    /// means it never got to. Only for a tab seen running here for long
+    /// enough (`restartAfter`), with its conversation saved.
+    private func killedSession(_ id: UUID) -> String? {
+        guard live[id]?.isRunning == true, let tab = tabs[id],
+            Date.now.timeIntervalSince(launched[id] ?? tab.created) >= restartAfter,
+            let data = try? Data(contentsOf: sessionFile(id)),
+            let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let session = info["session_id"] as? String,
+            SessionHistory.file(ofSession: session, projectPath: tab.projectPath, claudeHome: claudeHome) != nil
+        else { return nil }
+        return session
+    }
+
     /// The transcript the SessionStart hook recorded for a tab.
     private func recordedTranscript(_ id: UUID) -> String? {
         guard let data = try? Data(contentsOf: sessionFile(id)),
@@ -532,16 +578,56 @@ public actor Sessions {
 
     // MARK: Plan usage
 
-    /// The plan's 5-hour and weekly usage, as Claude Code's status line last
-    /// passed it on. Nil before any has.
-    func planUsage() -> PlanUsage? {
-        guard let modified = try? statusFile.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-            let data = try? Data(contentsOf: statusFile),
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let limits = json["rate_limits"] as? [String: Any]
-        else { return nil }
-        let parsed = ClaudeHooks.statusLimits(limits)
-        return parsed.isEmpty ? nil : PlanUsage(limits: parsed, updated: modified)
+    /// The plan's 5-hour and weekly usage, as Claude Code's status lines
+    /// last passed it on. Nil before any has. After upstream's
+    /// `PlanUsageMonitor`: each session writes its own file (named for its
+    /// `claude` process) only when its numbers change, and the one that
+    /// changed last has the newest numbers. The one file every session
+    /// shared before (tabs started then still write it) only wins with a
+    /// later window or more used, since an idle session repeats old ones.
+    func planUsage() -> PlanUsage? { Self.planUsage(statusFile: statusFile) }
+
+    static func planUsage(statusFile: URL, now: Date = .now) -> PlanUsage? {
+        func limits(in file: URL) -> [PlanLimit] {
+            guard let data = try? Data(contentsOf: file),
+                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                let limits = json["rate_limits"] as? [String: Any]
+            else { return [] }
+            return ClaudeHooks.statusLimits(limits)
+        }
+        func modified(_ file: URL) -> Date? {
+            (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+        var sessions: [PlanUsage] = []
+        let folder = URL(fileURLWithPath: statusFile.path + ".d")
+        for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            // Anything else is a write in progress.
+            guard file.lastPathComponent.allSatisfy(\.isNumber), let changed = modified(file) else { continue }
+            // A session that ended leaves its file. Past a week and a day
+            // no window it could describe is still open.
+            if now.timeIntervalSince(changed) > PlanLimit.week + 86400 {
+                try? FileManager.default.removeItem(at: file)
+                continue
+            }
+            let found = limits(in: file)
+            if !found.isEmpty { sessions.append(PlanUsage(limits: found, updated: changed)) }
+        }
+        let shared = modified(statusFile).map { PlanUsage(limits: limits(in: statusFile), updated: $0) }
+        var settled: [PlanLimit] = []
+        var updated: Date?
+        let ids = (sessions + [shared].compactMap { $0 }).flatMap { $0.limits.map(\.id) }
+        for id in ids where !settled.contains(where: { $0.id == id }) {
+            let fromSessions = sessions.compactMap { usage in
+                usage.limits.first { $0.id == id }.map { (limit: $0, changed: usage.updated) }
+            }
+            let others = [shared?.limits.first { $0.id == id }].compactMap { $0 }
+            guard let limit = PlanLimit.settled(sessions: fromSessions, others: others) else { continue }
+            settled.append(limit)
+            if let changed = fromSessions.filter({ $0.limit == limit }).map(\.changed).max() {
+                updated = max(updated ?? changed, changed)
+            }
+        }
+        return settled.isEmpty ? nil : PlanUsage(limits: settled, updated: updated ?? shared?.updated ?? now)
     }
 
     // MARK: Past sessions
@@ -591,6 +677,15 @@ public actor Sessions {
     /// its first message, or picking up the conversation `resuming`.
     func start(projectPath: String, prompt: String?, resuming: String? = nil) async throws -> UUID {
         let id = UUID()
+        try await launch(id, projectPath: projectPath, prompt: prompt, resuming: resuming)
+        tabs[id] = Tab(id: id, projectPath: projectPath, created: .now)
+        save()
+        await refresh(force: true)
+        return id
+    }
+
+    /// Starts Claude Code in tab `id`'s tmux session.
+    private func launch(_ id: UUID, projectPath: String, prompt: String?, resuming: String?) async throws {
         try StateDirectory.prepare(sessionsFolder)
         try StateDirectory.prepare(stateFolder)
         let userStatusLine = ClaudeHooks.userStatusLine(in: projectPath, home: claudeHome)
@@ -616,18 +711,18 @@ public actor Sessions {
         // only in the interactive part (.bashrc). (What Claude Code sets for
         // its own children is kept out: see `Tmux.agentEnvironment`.)
         try await tmux.start(id, folder: projectPath, environment: environment, command: [Self.userShell, "-lic", command])
-        tabs[id] = Tab(id: id, projectPath: projectPath, created: .now)
-        save()
-        await refresh(force: true)
-        return id
+        launched[id] = .now
     }
 
     /// Ends a tab: Claude Code and its tmux session.
     func close(_ id: UUID) async -> Bool {
         guard tabs[id] != nil else { return false }
-        await tmux.kill(id)
+        // Let go of it first, so a refresh while it's killed doesn't take
+        // it for killed from outside and start it again.
         tabs[id] = nil
         live[id] = nil
+        launched[id] = nil
+        await tmux.kill(id)
         forgetFiles(of: id)
         save()
         return true

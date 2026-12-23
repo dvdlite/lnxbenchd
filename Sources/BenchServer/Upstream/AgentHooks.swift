@@ -67,7 +67,7 @@ enum ClaudeHooks {
     /// then runs your own status line, if you have one, so the terminal
     /// looks the same as it does without Bench.
     static let statusLineCommand =
-        #"input=$(cat); case "$input" in *'"rate_limits"'*) if [ -n "$BENCH_STATUS_FILE" ]; then printf '%s' "$input" > "$BENCH_STATUS_FILE.$$" && mv -f "$BENCH_STATUS_FILE.$$" "$BENCH_STATUS_FILE"; fi ;; esac; if [ -n "$BENCH_USER_STATUS_LINE" ]; then printf '%s' "$input" | /bin/bash -c "$BENCH_USER_STATUS_LINE"; fi"#
+        #"input=$(cat); case "$input" in *'"rate_limits"'*) if [ -n "$BENCH_STATUS_FILE" ]; then f="$BENCH_STATUS_FILE.d/$PPID"; new="{\"rate_limits\"${input##*\"rate_limits\"}"; old=; [ -f "$f" ] && read -r old < "$f"; if [ "$new" != "$old" ]; then mkdir -p "$BENCH_STATUS_FILE.d" && printf '%s' "$new" > "$f.tmp" && mv -f "$f.tmp" "$f"; fi; fi ;; esac; if [ -n "$BENCH_USER_STATUS_LINE" ]; then printf '%s' "$input" | /bin/bash -c "$BENCH_USER_STATUS_LINE"; fi"#
 
     /// Bench's settings for a Claude tab: its hooks, plus a status line
     /// that keeps the user's own padding.
@@ -169,6 +169,11 @@ enum ClaudeHooks {
                 "hooks": [Hook.writeState(.waiting), Hook.saveEvent("question")],
             ]],
             "Stop": [["hooks": [Hook.writeState(.done), Hook.saveEvent("stop"), forgetAsks]]],
+            // You stopped it, or denied a tool, so it's your turn again.
+            // Stop doesn't run then. Claude Code before 2.1.335 has no such
+            // event; for those, the transcript's note of it is watched for
+            // (see TerminalManager.checkForInterrupts).
+            "Interrupt": [["hooks": [Hook.writeState(.done), forgetAsks]]],
             // Wakes Bench up to see that a subagent finished.
             "SubagentStop": [["hooks": [Hook.saveEvent("agent")]]],
             // Runs right after the model changes, however it happened, so

@@ -211,14 +211,16 @@ enum Subprocess {
         var data = Data()
     }
 
-    /// `environment` replaces lnxbenchd's own, when given.
+    /// `environment` replaces lnxbenchd's own, when given. `timeout` kills
+    /// the program after that many seconds, for ones that reach the network.
     static func run(
         _ command: [String], input: Data? = nil, folder: String? = nil,
-        environment: [String: String]? = nil
+        environment: [String: String]? = nil, timeout: TimeInterval? = nil
     ) async -> Result {
         await withCheckedContinuation { continuation in
             DispatchQueue.global().async {
-                continuation.resume(returning: runBlocking(command, input: input, folder: folder, environment: environment))
+                continuation.resume(
+                    returning: runBlocking(command, input: input, folder: folder, environment: environment, timeout: timeout))
             }
         }
     }
@@ -228,7 +230,9 @@ enum Subprocess {
     /// the default back (POSIX_SPAWN_SETSIGDEF below).
     private static let ignoreBrokenPipes: Void = { signal(SIGPIPE, SIG_IGN) }()
 
-    private static func runBlocking(_ command: [String], input: Data?, folder: String?, environment: [String: String]?) -> Result {
+    private static func runBlocking(
+        _ command: [String], input: Data?, folder: String?, environment: [String: String]?, timeout: TimeInterval? = nil
+    ) -> Result {
         _ = ignoreBrokenPipes
         func failed(_ what: String) -> Result { Result(status: -1, output: "", error: "\(what): \(String(cString: strerror(errno)))") }
         var stdinPipe: [Int32] = [-1, -1], outPipe: [Int32] = [-1, -1], errPipe: [Int32] = [-1, -1]
@@ -306,10 +310,17 @@ enum Subprocess {
                 group.leave()
             }
         }
+        // Until it's reaped below, the pid is still this child's.
+        let stop = DispatchWorkItem { kill(pid, SIGKILL) }
+        if let timeout { DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop) }
         let writer = FileHandle(fileDescriptor: stdinPipe[1], closeOnDealloc: true)
         if let input { try? writer.write(contentsOf: input) }
         try? writer.close()
         var status: Int32 = 0
+        // Waited for without reaping, so the kill can't reach a reused pid.
+        var exited = siginfo_t()
+        while waitid(P_PID, id_t(pid), &exited, WEXITED | WNOWAIT) == -1, errno == EINTR {}
+        stop.cancel()
         while waitpid(pid, &status, 0) == -1, errno == EINTR {}
         group.wait()
         let (out, err) = collected.text

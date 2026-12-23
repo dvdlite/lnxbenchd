@@ -6,9 +6,9 @@ Birchler; the licence is in `Licenses/workbench.txt`. Upstream's
 files carry no per-file headers.
 
 - Upstream: https://github.com/mattbirchler/workbench
-- Upstream commit: 289ef99b49f5c8b8abb732c80fbb25fbb6bf8f49 (2026-12-15, v0.15-82-22)
-- Copied on: 2026-11-25; updated 2026-11-26 and 2026-12-15 (upstream changes
-  applied as a patch, new files copied)
+- Upstream commit: c34f0ac714aba3c37c8f1acba98cb078d722bd02 (2026-12-23, v0.19-88, iPhone 1.4.2-105)
+- Copied on: 2026-11-25; updated 2026-11-26, 2026-12-15 and 2026-12-23
+  (upstream changes merged three ways into the copies, new files copied)
 
 `make drift` lists what upstream changed in these files since that commit.
 When you take an update, change the commit above and keep the lists below
@@ -24,6 +24,7 @@ Not copied:
 | File | Why |
 |------|-----|
 | `AppIconChoice.swift` | App icon picker; uses bundled PNGs (`Bundle.module`) |
+| `ChatComposerLayout.swift` | The message box's layout; for the apps' views only |
 | `CertificatePin.swift` | Client-side pinning; uses `Security` (`SecTrust`) |
 | `FeedbackScreenshot.swift` | CoreGraphics/ImageIO; app feedback only |
 | `NotificationKeys.swift` | Phone keychain; uses `Security` |
@@ -45,6 +46,14 @@ Changed (every change is a Linux build fix; behaviour is unchanged):
 
 Ours, not upstream: `LinuxShims.swift`.
 
+Extracted: `MarkdownText.swift` is the Markdown parser out of upstream's
+`UI/MarkdownText.swift` (a SwiftUI view), which `MarkdownPlain` and
+`MarkdownLead` read Markdown with: `Block`, `blocks(in:)`, `images(onLine:)`,
+the table helpers and `escapingLoneTildes`, unchanged. `parseInline` is
+lnxbenchd's own: Foundation on Linux has no `AttributedString(markdown:)`,
+so it keeps a line's plain words (`plainWords`: links' text, code without
+backticks, emphasis and escapes gone), which is all `MarkdownPlain` reads.
+
 ## Tests (`BenchKit/Tests/BenchKitTests/` → `Tests/BenchCoreTests/`)
 
 `Fixtures/` and `Goldens/` are copied unchanged. Every test file has
@@ -60,7 +69,9 @@ Not copied: they test `UI/` code or files that weren't copied.
 `StatusColorTests`, `StepRunLayoutTests`, `TableCopyTests`,
 `TurnChangesTests`, `BenchSymbolTests`, `FoldTests`, `MarkdownCodeLanguageTests`,
 `MarkdownFindTests`, `QueuedPasteTests`, `SessionTabsTests`, `ShortTokensTests`,
-`UsagePaceTests`.
+`UsagePaceTests`, `ChatComposerLayoutTests`, `ChatMotionTests`,
+`IconMotionTests`, `LinkSiteTests`, `RemoteFileLoaderTests`,
+`StartingLoopTests`, `SweepShapeTests`.
 
 Changed. Each change is marked in the file with a `// lnxbenchd:` comment:
 
@@ -78,5 +89,6 @@ Changed. Each change is marked in the file with a `// lnxbenchd:` comment:
 | `SecureConnectionTests` | The `CompanionClient` suites sit in `#if false` until `CompanionClient` is copied for protocol round-trip tests |
 | `DashboardActivityTests` | `widgetSnapshotKnowsWhenItLooksTheSameAndWhenItIsOld` sits in `#if canImport(Security)` (WidgetSnapshot isn't copied) |
 | `BenchCommandTests` | `readmeMentionsEveryCommand` sits in `#if false`, because it reads upstream's own README |
+| `MarkdownPlainTests` | A suite of lnxbenchd's own at the end, for `MarkdownText.plainWords` |
 
 Result on Linux (Swift 6.4.3, x86_64): 575 tests in 62 suites pass.

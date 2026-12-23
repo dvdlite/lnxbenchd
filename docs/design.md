@@ -65,7 +65,9 @@ started by the user's login shell as an interactive one (`$SHELL -lic`),
 like a terminal tab, so the user's own environment applies. The tmux server
 gets its own systemd scope, so agents outlive a restart of lnxbenchd.
 Upstream's hooks (`--settings`) write state files, which the sidebar is
-built from.
+built from. A tab ends when Claude does, except when something else killed
+it (it never removed its session record, and had run for 10 s): then, as
+on the Mac, Claude starts again in the same tab, resuming its conversation.
 
 **Projects** are the folders in `config.toml`, which Workbench edits too:
 adding (`addProject`, with a folder browser) and the project menu

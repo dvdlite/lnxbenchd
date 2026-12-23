@@ -114,7 +114,8 @@ import Testing
         try await withFixture { f in
             let id = try await f.sessions.start(projectPath: f.project.path, prompt: "hello there")
             let done = try await f.waitFor(id, "the turn to finish") { $0.activity == .done }
-            #expect(done.title == "✳ Claude Code")
+            // Without Claude Code's ✳ in front.
+            #expect(done.title == "Claude Code")
             #expect(done.prompt == "hello there")
             #expect(done.summary == "You said: hello there")
             #expect(done.model == "Fake 1")
@@ -159,6 +160,36 @@ import Testing
         }
     }
 
+    /// As upstream: a Claude killed from outside starts again in its tab,
+    /// picking its conversation up; one you quit doesn't.
+    @Test func aKilledClaudeStartsAgainAndOneThatQuitDoesNot() async throws {
+        try await withFixture { f in
+            await f.sessions.setRestartAfter(0.5)
+            let id = try await f.sessions.start(projectPath: f.project.path, prompt: "before")
+            let first = try await f.waitFor(id, "the first turn") { $0.activity == .done && $0.summary == "You said: before" }
+            #expect(first.summary != nil)
+            let transcript = try #require(await f.sessions.transcriptPath(id))
+            try await Task.sleep(for: .seconds(0.6))
+            let pid = try #require(await f.sessions.tmux.panes()?[id]?.pid)
+            kill(pid, SIGKILL)
+            // Back in the same tab, in the same conversation.
+            let back = try await f.waitFor(id, "Claude to start again") { $0.canReply && $0.summary == nil }
+            #expect(back.id == id)
+            #expect(await f.sessions.tmux.panes()?[id]?.pid != pid)
+            #expect(await f.sessions.reply("after", to: id) == nil)
+            _ = try await f.waitFor(id, "a turn after starting again") { $0.summary == "You said: after" }
+            #expect(await f.sessions.transcriptPath(id) == transcript)
+
+            // Quitting signs off first, so the tab goes.
+            #expect(await f.sessions.reply("exit", to: id) == nil)
+            for _ in 0..<50 where await f.sessions.has(id) {
+                await f.sessions.refresh(force: true)
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            #expect(await !f.sessions.has(id))
+        }
+    }
+
     @Test func multiLineRepliesArriveWhole() async throws {
         try await withFixture { f in
             let id = try await f.sessions.start(projectPath: f.project.path, prompt: nil)
@@ -167,7 +198,9 @@ import Testing
             // whole first line here means the paste kept to one message's worth.
             #expect(await f.sessions.reply("it's a \"quoted\" $HOME `reply`", to: id) == nil)
             let done = try await f.waitFor(id, "the reply") { $0.summary != nil }
-            #expect(done.summary == "You said: it's a \"quoted\" $HOME `reply`")
+            // In plain words, and as written in `closing`.
+            #expect(done.summary == "You said: it's a \"quoted\" $HOME reply")
+            #expect(done.closing == "You said: it's a \"quoted\" $HOME `reply`")
         }
     }
 

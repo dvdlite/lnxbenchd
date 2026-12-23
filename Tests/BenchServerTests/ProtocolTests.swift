@@ -233,6 +233,29 @@ import Testing
         #expect(refused == .missing)
     }
 
+    /// A file a part at a time, as a phone plays a video: only files the
+    /// list offers.
+    @Test func filePartsOverTheWire() async throws {
+        let f = try fixture()
+        try Data("0123456789".utf8).write(to: f.project.appendingPathComponent("clip.mp4"))
+        let id = Projects.id(for: f.project.path)
+        let result = try await talk(
+            f.server,
+            send: [
+                .hello(token: f.token, device: "x"), .readFilePart(projectID: id, path: "clip.mp4", offset: 2, length: 4),
+                .readFilePart(projectID: id, path: "../clip.mp4", offset: 0, length: 4),
+            ], count: 5)
+        guard case .filePart(_, "clip.mp4", 2, 4, let part, nil) = result.messages[3] else {
+            Issue.record("expected a part, got \(result.messages[3])"); return
+        }
+        #expect(part?.data == Data("2345".utf8))
+        #expect(part?.total == 10)
+        guard case .filePart(_, "../clip.mp4", _, _, nil, let problem) = result.messages[4] else {
+            Issue.record("expected a refusal, got \(result.messages[4])"); return
+        }
+        #expect(problem != nil)
+    }
+
     @Test func openFilesGetTheirColorsAfterTheText() async throws {
         let f = try fixture()
         let text = "struct Box { let size = 42 }\n"

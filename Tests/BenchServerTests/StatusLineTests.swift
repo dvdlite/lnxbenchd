@@ -14,12 +14,25 @@ struct StatusLineTests {
             environment: environment.merging(["PATH": "/usr/bin:/bin"]) { a, _ in a })
     }
 
+    /// Each session its own file, named for its process (the shell's
+    /// parent, here this test), with only the limits in it.
     @Test func savesThePlansUsageAndRunsYourOwn() async throws {
         let file = root.appendingPathComponent("status.json").path
-        let input = #"{"rate_limits":{"five_hour":{"used_percentage":3}},"model":{"id":"x"}}"#
+        let input = #"{"model":{"id":"x"},"rate_limits":{"five_hour":{"used_percentage":3}}}"#
         let result = try await run(input: input, environment: ["BENCH_STATUS_FILE": file, "BENCH_USER_STATUS_LINE": "cat; echo ' mine'"])
-        #expect(try String(contentsOfFile: file, encoding: .utf8) == input)
+        let saved = try FileManager.default.contentsOfDirectory(atPath: file + ".d")
+        #expect(saved.count == 1 && saved[0].allSatisfy(\.isNumber))
+        let session = file + ".d/" + saved[0]
+        #expect(try String(contentsOfFile: session, encoding: .utf8) == #"{"rate_limits":{"five_hour":{"used_percentage":3}}}"#)
         #expect(result.output == input + " mine")
+        #expect(!FileManager.default.fileExists(atPath: file))
+
+        // The same numbers again leave the file as it was, so its date says
+        // when they were new.
+        let date = try FileManager.default.attributesOfItem(atPath: session)[.modificationDate] as? Date
+        try await Task.sleep(for: .milliseconds(20))
+        _ = try await run(input: input, environment: ["BENCH_STATUS_FILE": file])
+        #expect(try FileManager.default.attributesOfItem(atPath: session)[.modificationDate] as? Date == date)
     }
 
     @Test func leavesTheFileAloneWithoutUsage() async throws {

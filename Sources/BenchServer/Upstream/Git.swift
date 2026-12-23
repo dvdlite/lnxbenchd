@@ -26,6 +26,10 @@ nonisolated struct GitSnapshot: Sendable, Equatable {
     var unpulled: Int?
     /// When anything was last fetched into this repository.
     var lastFetch: Date?
+    /// Everything the branch has over its base, committed or not.
+    var total: ChangeTotals?
+    /// The part of `total` in snapshots, lockfiles and other generated files.
+    var generatedTotal: ChangeTotals?
     var isRepository = true
     var error: String?
 
@@ -39,7 +43,8 @@ nonisolated struct GitSnapshot: Sendable, Equatable {
                         againstBase: againstBase, commits: commits, isRepository: isRepository, error: error,
                         aheadOfBase: aheadOfBase, behindBase: behindBase, forkedAt: forkedAt, upstream: upstream,
                         unpushed: unpushed, unpulled: unpulled, lastFetch: lastFetch,
-                        branches: Array(branches.prefix(40)), chosenBase: chosenBase)
+                        branches: Array(branches.prefix(40)), chosenBase: chosenBase, total: total,
+                        generatedTotal: generatedTotal)
     }
 }
 
@@ -52,13 +57,17 @@ nonisolated struct GitClient: Sendable {
     }
 
     /// lnxbenchd: on `Subprocess` (posix_spawn) in place of Process, with
-    /// git from PATH; the same options and environment.
-    nonisolated func run(_ args: [String], okExitCodes: Set<Int32> = [0]) async throws -> Data {
+    /// git from PATH; the same options and environment. `timeout` stops git
+    /// after that many seconds, for commands that reach the network.
+    nonisolated func run(
+        _ args: [String], input: Data? = nil, okExitCodes: Set<Int32> = [0], timeout: TimeInterval? = nil
+    ) async throws -> Data {
         var env = ProcessInfo.processInfo.environment
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["LC_ALL"] = "C"
-        let result = await Subprocess.run(["git", "-c", "core.quotepath=off", "--no-optional-locks"] + args,
-                                          folder: root.path, environment: env)
+        let result = await Subprocess.run(
+            ["git", "-c", "core.quotepath=off", "--no-optional-locks"] + args, input: input,
+            folder: root.path, environment: env, timeout: timeout)
         if result.status == 127 { throw Failure(description: "git isn't installed.") }
         guard okExitCodes.contains(result.status) else {
             throw Failure(description: result.error.isEmpty ? "git \(args.first ?? "") failed" : result.error)
@@ -158,7 +167,8 @@ nonisolated struct GitClient: Sendable {
 
         let base: String? = if let baseOverride { baseOverride } else { await defaultBase() }
         snapshot.baseRef = base
-        if let base, let mergeBase = await mergeBase(base) {
+        let fork: String? = if let base { await mergeBase(base) } else { nil }
+        if let base, let mergeBase = fork {
             let nums = await numstat(["diff", "--numstat", "-z", "-M", mergeBase, "HEAD"])
             let kinds = await nameStatus(["diff", "--name-status", "-z", "-M", mergeBase, "HEAD"])
             snapshot.againstBase = kinds.map { path, info in
@@ -186,7 +196,46 @@ nonisolated struct GitClient: Sendable {
             }
         }
         snapshot.lastFetch = await lastFetchDate()
+        let marks = await generatedMarks((snapshot.staged + snapshot.unstaged + snapshot.againstBase).map(\.path))
+        if !marks.isEmpty {
+            for list in [\GitSnapshot.staged, \.unstaged, \.againstBase] {
+                for index in snapshot[keyPath: list].indices {
+                    snapshot[keyPath: list][index].markedGenerated = marks[snapshot[keyPath: list][index].path]
+                }
+            }
+        }
+        if let changes = await changes(of: snapshot, since: fork ?? "HEAD", marks: marks) {
+            snapshot.total = ChangeTotals(changes)
+            snapshot.generatedTotal = ChangeTotals(changes.filter(\.isGenerated))
+        }
         return snapshot
+    }
+
+    /// What .gitattributes says about which of these are generated, for the
+    /// ones it mentions.
+    private nonisolated func generatedMarks(_ paths: [String]) async -> [String: Bool] {
+        guard !paths.isEmpty else { return [:] }
+        var stdin = Data()
+        for path in Set(paths) {
+            stdin.append(contentsOf: path.utf8)
+            stdin.append(0)
+        }
+        guard let data = try? await run(["check-attr", "--stdin", "-z", "linguist-generated"], input: stdin) else { return [:] }
+        return GeneratedFiles.parseAttributes(data)
+    }
+
+    /// The working copy against `fork`, untracked files included. With
+    /// nothing uncommitted that's what's on the branch, already counted.
+    /// nil when git can't say, as in a repository with no commits.
+    private nonisolated func changes(of snapshot: GitSnapshot, since fork: String, marks: [String: Bool]) async -> [FileChange]? {
+        guard !(snapshot.staged.isEmpty && snapshot.unstaged.isEmpty) else { return snapshot.againstBase }
+        guard let data = try? await run(["diff", "--numstat", "-z", "-M", fork]) else { return nil }
+        let tracked = Self.parseNumstat(data)
+        let untracked = snapshot.unstaged.filter { $0.kind == .untracked && tracked[$0.path] == nil }
+        return untracked + tracked.map { path, stat in
+            FileChange(path: path, kind: .modified, additions: stat.0, deletions: stat.1, isBinary: stat.2,
+                       section: .againstBase, markedGenerated: marks[path])
+        }
     }
 
     /// "N\tM" from rev-list: commits only on the left side, only on the right.
@@ -202,8 +251,24 @@ nonisolated struct GitClient: Sendable {
     private nonisolated func lastFetchDate() async -> Date? {
         guard let common = await optionalString(["rev-parse", "--git-common-dir"]) else { return nil }
         let dir = common.hasPrefix("/") ? URL(fileURLWithPath: common) : root.appendingPathComponent(common)
-        let fetchHead = dir.appendingPathComponent("FETCH_HEAD")
-        return (try? FileManager.default.attributesOfItem(atPath: fetchHead.path))?[.modificationDate] as? Date
+        // Each worktree notes its own fetches, but they share the branches
+        // that were fetched, so the newest one counts for all of them.
+        let worktrees = dir.appendingPathComponent("worktrees")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: worktrees.path)) ?? []
+        return ([dir] + names.map { worktrees.appendingPathComponent($0) }).compactMap { folder -> Date? in
+            guard let file = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("FETCH_HEAD").path),
+                  // A fetch that failed leaves it empty.
+                  (file[.size] as? Int ?? 0) > 0 else { return nil }
+            return file[.modificationDate] as? Date
+        }.max()
+    }
+
+    /// Gets what's new from the branch's remote. False when there's no
+    /// remote to ask. Changes nothing in the working files.
+    nonisolated func fetch(timeout: TimeInterval = 60) async throws -> Bool {
+        guard await optionalString(["remote"]) != nil else { return false }
+        _ = try await run(["fetch", "--quiet"], timeout: timeout)
+        return true
     }
 
     nonisolated func commits(range: String, limit: Int = 200) async -> [Commit] {

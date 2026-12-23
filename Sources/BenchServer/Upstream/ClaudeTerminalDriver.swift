@@ -90,7 +90,7 @@ nonisolated struct ClaudeTerminalDriver: AgentTerminalDriver {
 
     /// The plan picker's choices from a screen of Claude Code: the numbered
     /// lines after "Would you like to proceed?", while its cursor is on one.
-    /// A last choice like "Type here to tell Claude what to change" becomes
+    /// A last choice like "Tell Claude what to change" becomes
     /// your own words rather than an option.
     func planApproval(in screen: String?) -> CompanionQuestion? {
         guard let lines = screen?.components(separatedBy: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }),
@@ -115,7 +115,10 @@ nonisolated struct ClaudeTerminalDriver: AgentTerminalDriver {
             labels.append(label)
         }
         guard hasCursor, labels.count >= 2 else { return nil }
-        let typesWords = labels.last?.lowercased().hasPrefix("type here") == true
+        // Older versions say "Type here to tell Claude what to change",
+        // newer ones "Tell Claude what to change".
+        let last = labels.last?.lowercased() ?? ""
+        let typesWords = last.hasPrefix("type here") || last.hasPrefix("tell claude") || last.contains("what to change")
         if typesWords { labels.removeLast() }
         return CompanionQuestion(question: CompanionQuestion.planApprovalText,
                                  options: labels.map { .init(label: $0) },

@@ -313,17 +313,23 @@ public struct TranscriptImage: Codable, Sendable, Hashable, Identifiable {
     public var height: Int?
     /// True when `data` is a smaller copy made for the wire.
     public var isPreview: Bool
+    /// For a picture a reply points to in Markdown (`![alt](source)`),
+    /// the source as the reply wrote it, so the reply can draw the picture
+    /// where it named it. Nil for pictures that came in the transcript.
+    public var source: String?
 
-    public init(id: String, mediaType: String, data: Data, width: Int? = nil, height: Int? = nil, isPreview: Bool = false) {
+    public init(id: String, mediaType: String, data: Data, width: Int? = nil, height: Int? = nil, isPreview: Bool = false,
+                source: String? = nil) {
         self.id = id
         self.mediaType = mediaType
         self.data = data
         self.width = width
         self.height = height
         self.isPreview = isPreview
+        self.source = source
     }
 
-    private enum CodingKeys: String, CodingKey { case id, mediaType, data, width, height, isPreview }
+    private enum CodingKeys: String, CodingKey { case id, mediaType, data, width, height, isPreview, source }
 
     // Lenient, so a phone and a Mac a version apart still understand each other.
     public init(from decoder: Decoder) throws {
@@ -334,6 +340,7 @@ public struct TranscriptImage: Codable, Sendable, Hashable, Identifiable {
         width = try? c.decodeIfPresent(Int.self, forKey: .width)
         height = try? c.decodeIfPresent(Int.self, forKey: .height)
         isPreview = (try? c.decodeIfPresent(Bool.self, forKey: .isPreview)) ?? false
+        source = try? c.decodeIfPresent(String.self, forKey: .source)
     }
 
     /// Width over height, when the size is known.

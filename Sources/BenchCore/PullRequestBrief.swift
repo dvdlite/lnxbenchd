@@ -219,16 +219,13 @@ public struct PullRequestBrief: Codable, Equatable, Sendable {
         return text
     }
 
-    /// Files whose diffs say nothing a reader needs: lockfiles and what
-    /// tools generate.
+    /// Files whose diffs say nothing a reader needs: what tools generate,
+    /// and Xcode's project and string files, which people do change but
+    /// which are mostly machinery to read.
     static func isNoise(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent.lowercased()
-        let names: Set<String> = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "package.resolved", "podfile.lock",
-                                  "cargo.lock", "gemfile.lock", "composer.lock", "poetry.lock", "uv.lock", "go.sum",
-                                  "bun.lockb", "bun.lock", "project.pbxproj"]
-        if names.contains(name) { return true }
-        return [".min.js", ".min.css", ".map", ".snap", ".generated.swift", ".pb.swift", ".pb.go", ".xcstrings"]
-            .contains { name.hasSuffix($0) }
+        return GeneratedFiles.kind(of: path) != nil || name == "project.pbxproj"
+            || name.hasSuffix(".xcstrings") || name.hasSuffix(".map")
     }
 
     /// What the model is given, and which files were left out or cut short.
@@ -248,6 +245,15 @@ public struct PullRequestBrief: Codable, Equatable, Sendable {
     /// a file comes in the diff doesn't decide whether it's read.
     public static func input(title: String, branch: String?, base: String?, commits: [String], diff: String,
                              request: Request? = nil, earlier: [Concern] = [],
+                             budget: Int = 240_000, perFile: Int = 80_000) -> Input {
+        input(title: title, branch: branch, base: base, commits: commits, diff: diff, request: request,
+              raised: earlier.map { [$0.title, $0.what].filter { !$0.isEmpty }.joined(separator: ": ") },
+              budget: budget, perFile: perFile)
+    }
+
+    /// The same, with what an earlier review raised as a line each.
+    public static func input(title: String, branch: String?, base: String?, commits: [String], diff: String,
+                             request: Request? = nil, raised earlier: [String],
                              budget: Int = 240_000, perFile: Int = 80_000) -> Input {
         var result = Input(text: "")
         var listing: [String] = []
@@ -293,7 +299,7 @@ public struct PullRequestBrief: Codable, Equatable, Sendable {
         }
         if !earlier.isEmpty {
             text += "\nAn earlier review of this pull request raised:\n"
-                + earlier.enumerated().map { "\($0 + 1). \(clip([$1.title, $1.what].filter { !$0.isEmpty }.joined(separator: ": "), 300))" }
+                + earlier.enumerated().map { "\($0 + 1). \(clip($1, 300))" }
                 .joined(separator: "\n") + "\n"
         }
         if !commits.isEmpty {
@@ -478,7 +484,12 @@ public struct PullRequestBrief: Codable, Equatable, Sendable {
     /// The lines of the real diff around the one a concern quotes, or nil
     /// when the file or the line isn't in it.
     public static func excerpt(for concern: Concern, in diff: ReviewDiff, context: Int = 1, limit: Int = 7) -> [DiffLine]? {
-        guard let path = concern.file, let quote = concern.quote.map({ squeeze($0, mark: true) }), quote.count >= 4,
+        excerpt(file: concern.file, quote: concern.quote, in: diff, context: context, limit: limit)
+    }
+
+    /// The lines of the real diff around `quote`, a line of `file`.
+    public static func excerpt(file: String?, quote: String?, in diff: ReviewDiff, context: Int = 1, limit: Int = 7) -> [DiffLine]? {
+        guard let path = file, let quote = quote.map({ squeeze($0, mark: true) }), quote.count >= 4,
               let index = diff.files.firstIndex(where: { $0.path == path })
                 ?? diff.files.firstIndex(where: { $0.path.hasSuffix("/" + path) || path.hasSuffix("/" + $0.path) })
         else { return nil }

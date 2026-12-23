@@ -142,12 +142,28 @@ public actor Repos {
     /// listed symlink that points elsewhere isn't followed out.
     /// After upstream's `CompanionServer.isListed` and `FileReader`.
     func read(_ file: String, path: String) async -> FileContent {
-        guard Self.isInside(file), await files(path: path).listing.paths.contains(file) else { return .missing }
-        let root = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        let target = URL(fileURLWithPath: path).appendingPathComponent(file).resolvingSymlinksInPath().path
-        guard target.hasPrefix(root + "/") else { return .missing }
+        guard let target = await listedFile(file, in: path) else { return .missing }
         // Leave room under the 32 MB message limit for the encoding.
         return await Task.detached(priority: .userInitiated) { FileReader.read(URL(fileURLWithPath: target), imageLimit: 12 << 20) }.value
+    }
+
+    /// Some of a file's bytes, for playing a video or showing a PDF as it
+    /// arrives (the fileParts feature): the same files `read` offers. After
+    /// upstream's `CompanionServer` `readFilePart`.
+    func readPart(_ file: String, path: String, offset: Int, length: Int) async -> FilePart? {
+        guard let target = await listedFile(file, in: path) else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            try? FilePart.read(URL(fileURLWithPath: target), offset: offset, length: length)
+        }.value
+    }
+
+    /// Where a file the project's list offers is, inside the project (a
+    /// listed symlink that points elsewhere isn't).
+    private func listedFile(_ file: String, in path: String) async -> String? {
+        guard Self.isInside(file), await files(path: path).listing.paths.contains(file) else { return nil }
+        let root = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let target = URL(fileURLWithPath: path).appendingPathComponent(file).resolvingSymlinksInPath().path
+        return target.hasPrefix(root + "/") ? target : nil
     }
 
     /// Replaces one text file for a client's file tab: only a file the

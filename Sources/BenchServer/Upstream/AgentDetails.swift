@@ -44,6 +44,9 @@ struct AgentDetails: Equatable, Sendable {
     }
     /// The start of its final message, once it stops.
     var summary: String?
+    /// More of that message as it was written, Markdown and line breaks
+    /// kept, for places that draw it. nil when `summary` is a recap.
+    var closing: String?
     var stoppedAt: Date?
     /// The session's transcript, from whichever hook reported last.
     var transcriptPath: String?
@@ -95,7 +98,7 @@ struct AgentDetails: Equatable, Sendable {
 final class StateReader: @unchecked Sendable {
     /// Final-message summaries by transcript path and stop time, so a
     /// transcript is only read once per finish.
-    private var summaryCache: [String: String] = [:]
+    private var summaryCache: [String: (start: String, closing: String)] = [:]
     private let lock = NSLock()
 
     /// The PreToolUse hook saves everything Claude passes to a tool,
@@ -202,17 +205,22 @@ final class StateReader: @unchecked Sendable {
                     details.stoppedAt = modified
                     if let path = json["transcript_path"] as? String {
                         let key = "\(path)@\(modified?.timeIntervalSince1970 ?? 0)"
-                        if summaryCache[key] == nil {
-                            let text = Self.lastAssistantText(transcript: path)
+                        // lnxbenchd: no recaps, so how Claude's final message starts.
+                        let said: (start: String, closing: String)
+                        if let cached = summaryCache[key] {
+                            said = cached
+                        } else {
+                            let message = Self.lastAssistantMessage(transcript: path) ?? ""
+                            said = (MarkdownPlain.line(message, limit: 220), Self.closing(of: message))
                             // lnxbenchd: the Stop hook can run before the final
                             // message is in the transcript, when the last one
                             // there is the turn before's. So for a while after
                             // a stop it's read again each time, not kept.
-                            if Date().timeIntervalSince(modified ?? .distantPast) > 30 { summaryCache[key] = text ?? "" }
-                            details.summary = text
-                        } else {
-                            // lnxbenchd: no recaps, so how Claude's final message starts.
-                            details.summary = summaryCache[key].flatMap { $0.isEmpty ? nil : $0 }
+                            if Date().timeIntervalSince(modified ?? .distantPast) > 30 { summaryCache[key] = said }
+                        }
+                        if !said.start.isEmpty {
+                            details.summary = said.start
+                            details.closing = said.closing
                         }
                     }
                 default:
@@ -282,6 +290,13 @@ final class StateReader: @unchecked Sendable {
         guard let text = lastAssistantMessage(transcript: path) else { return nil }
         let trimmed = oneLine(text)
         return trimmed.count > 220 ? String(trimmed.prefix(219)) + "…" : trimmed
+    }
+
+    /// The opening of a message with its Markdown whole: more than the few
+    /// lines anything shows, so what's drawn is cut by the view instead.
+    static func closing(of message: String) -> String {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count > 1200 ? String(trimmed.prefix(1199)) + "…" : trimmed
     }
 
     /// The agent's last message in a transcript, whole. From upstream's

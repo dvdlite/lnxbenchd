@@ -91,6 +91,16 @@ struct ClaudeTerminalDriverTests {
         #expect(plan?.options.map(\.label) == ["Yes, and auto-accept edits", "Yes, and manually approve edits"])
         #expect(plan?.allowsOther == true)
         #expect(driver.planApproval(in: "Would you like to proceed?\n  1. Yes\n  2. No") == nil)
+
+        let newer = driver.planApproval(in: """
+            Would you like to proceed?
+
+            ❯ 1. Yes, and use auto mode
+              2. Yes, manually approve edits
+              3. Tell Claude what to change
+            """)
+        #expect(newer?.options.map(\.label) == ["Yes, and use auto mode", "Yes, manually approve edits"])
+        #expect(newer?.allowsOther == true)
     }
 
     @Test func knowsItsOwnTitles() {
