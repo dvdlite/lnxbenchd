@@ -201,3 +201,28 @@ lnxbenchd offers `shortcuts`, `sideQuestions`, `sendTasks` and `usage`:
   priced at API rates, its daily totals saved in the state directory, read
   again at most every 10 minutes while a client shows it. How Claude Code
   is billed (plan or API key) isn't said.
+
+## D-019 Automations — DECIDED 2026-12-23
+lnxbenchd offers `automations`, as the Mac does: prompts sent to a new
+Claude agent on a schedule, made, edited, paused, run and removed from the
+Mac's Automations page or the iPhone app. The rules are upstream's
+`Automations`, unchanged:
+- A run is an agent on a new branch and worktree, or a new tab in the
+  project's own folder, on the model and effort the automation names (none:
+  Claude's own). The prompt carries upstream's note that nobody may be
+  watching.
+- The scheduler looks every 30 s. A time missed while lnxbenchd was stopped
+  runs once when it's back, unless that's more than 6 hours late or the
+  automation skips missed times. A scheduled run is skipped while its last
+  is still going, or while the plan's 5-hour or weekly use is past the
+  automation's limit (80% unless set). Three failures to start in a row
+  pause it; each failure is a phone notification (the "messages" kind).
+- A run that finished with nothing changed and no commits of its own is
+  removed (worktree and branch) when the next one starts.
+- Times are the host's clock and time zone.
+- **Runs use the plan, unattended**, and unlike a Mac a host doesn't sleep,
+  so every scheduled time comes. Only Claude runs here (D-007): an
+  automation naming another agent fails with a reason.
+- There's no command-line equivalent of the Mac's `bench schedule` yet.
+
+Kept in `automations.json` in the state directory, with the last 300 runs.

@@ -289,6 +289,27 @@ import Testing
         #expect(answers.last?.revision.isEmpty == false)
     }
 
+    /// Automations from a paired device: the list after `features`, and
+    /// again after each change. Running them is in WorktreeTests.
+    @Test func automationsOverTheWire() async throws {
+        let f = try fixture()
+        let id = Projects.id(for: f.project.path)
+        let sweep = Automation(name: "Sweep", prompt: "Sweep up", projectID: id, schedule: AutomationSchedule(every: .day, hour: 7))
+        let elsewhere = Automation(name: "Elsewhere", prompt: "x", projectID: UUID(), schedule: AutomationSchedule(every: .hour))
+        let result = try await talk(
+            f.server,
+            send: [
+                .hello(token: f.token, device: "x"), .features([CompanionFeature.automations]), .saveAutomation(sweep),
+                .setAutomationPaused(id: sweep.id, paused: true), .removeAutomation(id: sweep.id), .saveAutomation(elsewhere),
+            ],
+            until: { if case .problem = $0 { true } else { false } })
+        let lists = result.messages.compactMap { if case .automations(let list) = $0 { list } else { nil } }
+        #expect(lists.map { $0.automations.map(\.name) } == [[], ["Sweep"], ["Sweep"], []])
+        #expect(lists[1].automations.first?.isPaused == false && lists[2].automations.first?.isPaused == true)
+        #expect(result.messages.contains { if case .problem("That project isn't on testhost any more.") = $0 { true } else { false } })
+        #expect(await f.server.automations.all.isEmpty)
+    }
+
     @Test func openFilesGetTheirColorsAfterTheText() async throws {
         let f = try fixture()
         let text = "struct Box { let size = 42 }\n"

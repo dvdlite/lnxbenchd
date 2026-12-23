@@ -288,8 +288,13 @@ public struct Projects: Sendable {
         }
         external.withLock { $0 = externals }
         return ProjectsSnapshot(
-            projects: Self.ordered(groups, pins: settings.pins()).flatMap { $0 }, inactiveAfter: SidebarTimes.standard.inactiveAfter)
+            projects: Self.ordered(groups, pins: settings.pins()).flatMap { $0 }, inactiveAfter: SidebarTimes.standard.inactiveAfter,
+            agents: Self.agents)
     }
+
+    /// The agents a new tab can run here: Claude only (D-007), with its
+    /// models and effort levels, which an automation's sheet picks from.
+    static let agents = [CompanionAgentOption(id: .claude, name: "Claude", symbol: "sparkle", catalog: .claude)]
 
     /// The Mac's sidebar order: pinned in your order, then Active (ones
     /// with tabs open first, then newest arrival), Recent (most recently

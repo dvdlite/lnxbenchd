@@ -69,6 +69,10 @@ built from. A tab ends when Claude does, except when something else killed
 it (it never removed its session record, and had run for 10 s): then, as
 on the Mac, Claude starts again in the same tab, resuming its conversation.
 
+**Automations** (D-019) are upstream's scheduler as an actor
+(`Automations`), looking every 30 s and starting each run through the
+same paths as a client's new agent or tab (`AutomationRunner`).
+
 **Projects** are the folders in `config.toml`, which Workbench edits too:
 adding (`addProject`, with a folder browser) and the project menu
 (`projectMenu`: rename, icons, hidden worktrees, phone notifications,

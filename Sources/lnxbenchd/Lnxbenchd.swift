@@ -53,6 +53,7 @@ struct Serve: AsyncParsableCommand {
             group.addTask { try await server.makeApplication().runService() }
             group.addTask { await server.followConfig(at: path) }
             group.addTask { await server.followAgents() }
+            group.addTask { await server.followAutomations() }
             // The server ending (a signal) ends the watch too.
             try await group.next()
             group.cancelAll()

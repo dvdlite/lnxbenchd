@@ -157,3 +157,95 @@ import Testing
         }
     }
 }
+
+/// Automations end to end (D-019): a run starts a real agent on its own
+/// branch, or in a tab in the project folder, is followed until the fake
+/// Claude stops, and a run that left nothing is cleared away by the next.
+extension WorktreeTests {
+    func launches(_ f: Fixture) -> [[String: String]] {
+        let text = (try? String(contentsOf: f.root.appendingPathComponent("fake-launches.jsonl"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: String] }
+    }
+
+    func waitForTheRun(_ f: Fixture, _ id: UUID) async throws -> AutomationRun {
+        try await waitUntil("the run to finish") {
+            await f.server.automations.tick()
+            return await f.server.automations.lastRun(of: id)?.state == .finished
+        }
+        return try #require(await f.server.automations.lastRun(of: id))
+    }
+
+    @Test func anAutomationRunsOnItsOwnBranchAndTheNextClearsItAway() async throws {
+        try await withFixture { f in
+            // The copied .env would otherwise count as a change left behind.
+            try Data(".env\n".utf8).write(to: URL(fileURLWithPath: f.repo + "/.git/info/exclude"))
+            let automations = f.server.automations
+            await automations.setHooks(f.server.automationHooks)
+            let sweep = Automation(
+                name: "Morning sweep", prompt: "Sweep up", projectID: Projects.id(for: f.repo), model: "opus", effort: .high,
+                schedule: AutomationSchedule(every: .day, hour: 7))
+            #expect(await automations.save(sweep) == nil)
+
+            let run = try #require(await automations.runNow(sweep.id))
+            #expect(run.state == .running)
+            let branch = try #require(run.branch)
+            #expect(branch == sweep.branch(for: run.due))
+            let worktree = try #require(run.projectID.flatMap { f.server.projects.worktree($0) })
+            #expect(worktree.branch == branch)
+            let finished = try await waitForTheRun(f, sweep.id)
+            #expect(finished.note?.hasPrefix("You said: Sweep up") == true)
+            #expect(finished.needsYou == false)
+            // On the model and effort it names.
+            #expect(launches(f).contains { $0["cwd"] == worktree.path && $0["model"] == "opus" && $0["effort"] == "high" })
+
+            // Nothing changed and nothing committed: the next run takes its place.
+            // Its branch went with it, so the new run can have the name again.
+            let next = try #require(await automations.runNow(sweep.id))
+            #expect(next.state == .running)
+            #expect(await automations.runs.first { $0.id == run.id }?.projectID == nil)
+            #expect(next.branch == branch && next.projectID == run.projectID)
+            _ = try await waitForTheRun(f, sweep.id)
+
+            // A run that left a change behind stays for you to look at.
+            try Data("left\n".utf8).write(to: URL(fileURLWithPath: worktree.path + "/notes.txt"))
+            let third = try #require(await automations.runNow(sweep.id))
+            #expect(await automations.runs.first { $0.id == next.id }?.projectID != nil)
+            #expect(FileManager.default.fileExists(atPath: worktree.path + "/notes.txt"))
+            #expect(third.branch != branch)
+        }
+    }
+
+    @Test func anAutomationCanRunInTheProjectFolder() async throws {
+        try await withFixture { f in
+            let automations = f.server.automations
+            await automations.setHooks(f.server.automationHooks)
+            let report = Automation(
+                name: "Report", prompt: "Say what's open", projectID: Projects.id(for: f.plain),
+                schedule: AutomationSchedule(every: .weekday, hour: 9), place: .folder)
+            #expect(await automations.save(report) == nil)
+            let run = try #require(await automations.runNow(report.id))
+            #expect(run.state == .running && run.branch == nil)
+            #expect(run.projectID == Projects.id(for: f.plain))
+            let finished = try await waitForTheRun(f, report.id)
+            #expect(finished.note?.hasPrefix("You said: Say what's open") == true)
+            // Nothing asked for, nothing passed: Claude's own model and effort.
+            #expect(!launches(f).contains { $0["cwd"] == f.plain })
+
+            // A branch needs a repository, and only Claude runs here.
+            var branched = report
+            branched.id = UUID()
+            branched.name = "Branched"
+            branched.place = .branch
+            #expect(await automations.save(branched) == nil)
+            let refused = await automations.runNow(branched.id)
+            #expect(refused?.state == .failed)
+            #expect(refused?.note?.contains("isn't a git repository") == true)
+            var codex = report
+            codex.id = UUID()
+            codex.name = "Codex"
+            codex.agent = .codex
+            #expect(await automations.save(codex) == nil)
+            #expect(await automations.runNow(codex.id)?.note?.contains("Only Claude runs here") == true)
+        }
+    }
+}

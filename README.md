@@ -22,8 +22,9 @@ tool calls, and look at their changes and files.
 > editing work, and so do phone notifications. Projects are added, renamed,
 > given icons, pinned, moved between Active and Inactive and removed from the
 > Mac's sidebar. The day's timeline, the Usage page, the pages Claude
-> published, tab shortcuts, `/btw` side questions, sending tasks to several
-> projects, and the dev servers running in tabs, with previews of them in
+> published or made as pages, tab shortcuts, `/btw` side questions, sending
+> tasks to several projects, automations (prompts sent to a new agent on a
+> schedule), and the dev servers running in tabs, with previews of them in
 > the app, work too.
 > Claude Code only: no Codex (D-007). See [Roadmap](#roadmap).
 

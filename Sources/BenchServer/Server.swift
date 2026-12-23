@@ -30,6 +30,8 @@ public struct Server: Sendable {
     /// Phones that want notifications, and what tells them.
     public let pushDevices: PushDevices
     public let notifier: Notifier
+    /// Prompts sent to a new agent on a schedule (D-019).
+    let automations: Automations
     /// Lock screen dashboards, and how much they show (follows the config).
     public let dashboards: Dashboards
     let dashboardLevel: Shared<DashboardLevel>
@@ -48,7 +50,7 @@ public struct Server: Sendable {
         CompanionFeature.imagePreviews, CompanionFeature.editFiles, CompanionFeature.placement,
         CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.previews, CompanionFeature.usage,
         CompanionFeature.shortcuts, CompanionFeature.sideQuestions, CompanionFeature.sendTasks, CompanionFeature.fileParts,
-        CompanionFeature.artifactPages,
+        CompanionFeature.artifactPages, CompanionFeature.automations,
     ]
     /// What this server offers: `features`, with the lock screen dashboard
     /// unless it's turned off, and adding projects and the project menu
@@ -93,6 +95,7 @@ public struct Server: Sendable {
             host: config.publicHost)
         dashboards = Dashboards(relay: config.pushRelay.map(PushRelay.init))
         dashboardLevel = Shared(config.dashboard)
+        automations = Automations(file: config.stateDirectory.appendingPathComponent("automations.json"))
         self.logger = logger
     }
 
@@ -224,7 +227,9 @@ public struct Server: Sendable {
     /// worktree, copies the `.env` files, and opens a Claude tab there with
     /// `prompt`. After upstream's `CompanionSnapshots.startAgent` and
     /// `AgentLauncher.start`. Returns the worktree's project id and the tab.
-    public func startAgent(parentID: UUID, prompt: String, branch: String, base: String?) async throws -> (project: UUID, tab: UUID) {
+    public func startAgent(
+        parentID: UUID, prompt: String, branch: String, base: String?, model: String? = nil, effort: EffortLevel? = nil
+    ) async throws -> (project: UUID, tab: UUID) {
         // A worktree's own menu starts one from its parent, as on the Mac.
         let parentPath = projects.root(of: parentID)?.path
         guard let parentPath else { throw Worktrees.Failure(message: "That project isn't on \(config.name) any more.") }
@@ -239,7 +244,7 @@ public struct Server: Sendable {
         Worktrees.copy(Worktrees.suggestedSetupFiles(repo: parentPath), from: parentPath, to: folder)
         projects.worktrees.add(AgentWorktree(path: folder, branch: branch, base: start, parentPath: parentPath, created: .now))
         logger.info("made a worktree", metadata: ["branch": .string(branch), "path": .string(folder)])
-        let tab = try await sessions.start(projectPath: folder, prompt: prompt.isEmpty ? nil : prompt)
+        let tab = try await sessions.start(projectPath: folder, prompt: prompt.isEmpty ? nil : prompt, model: model, effort: effort)
         return (Projects.id(for: folder), tab)
     }
 
@@ -358,6 +363,8 @@ final actor Connection {
     private var lastIcons: [UUID: Data]?
     private var closing = false
     private var lastPlanUsage: PlanUsage?
+    /// The automations as this client last had them.
+    private var lastAutomations: AutomationList?
     /// The Usage page as last sent, and when it was last looked at.
     private var lastUsage: CompanionUsage?
     private var usageChecked = Date.distantPast
@@ -441,6 +448,7 @@ final actor Connection {
             await send(.pong)
         case .features(let asked):
             features = Set(asked).intersection(server.offeredFeatures)
+            if features.contains(CompanionFeature.automations) { await sendAutomations() }
             if features.contains(CompanionFeature.planUsage) {
                 lastPlanUsage = await sessions.planUsage()
                 await send(.planUsage(lastPlanUsage))
@@ -827,6 +835,41 @@ final actor Connection {
             await sessions.stopShells(running: shortcut.command, in: found.path)
             logger.info("stopped a shortcut", metadata: ["project": .string(found.path), "shortcut": .string(shortcut.name)])
             await sendProjects()
+        case .automations:
+            guard features.contains(CompanionFeature.automations) else { return true }
+            await sendAutomations()
+        case .setAutomationPaused(let id, let paused):
+            guard features.contains(CompanionFeature.automations) else { return true }
+            await server.automations.setPaused(paused, id: id)
+            logger.info("automation \(paused ? "paused" : "resumed")", metadata: ["automation": .string(id.uuidString)])
+            await sendAutomations(onlyIfChanged: true)
+        case .runAutomation(let id):
+            guard features.contains(CompanionFeature.automations) else { return true }
+            // Its own task: making a worktree takes a moment.
+            Task {
+                let run = await self.server.automations.runNow(id)
+                if run?.state != .running {
+                    await self.send(.problem(run?.note ?? "That automation isn't on \(self.server.config.name) any more."))
+                }
+                self.logger.info("ran an automation now", metadata: ["automation": .string(id.uuidString)])
+                await self.sendAutomations(onlyIfChanged: true)
+                await self.sendProjects()
+            }
+        case .saveAutomation(let automation):
+            guard features.contains(CompanionFeature.automations) else { return true }
+            if server.projects.project(automation.projectID) == nil {
+                await send(.problem("That project isn't on \(server.config.name) any more."))
+            } else if let problem = await server.automations.save(automation) {
+                await send(.problem(problem))
+            } else {
+                logger.info("saved an automation", metadata: ["automation": .string(automation.id.uuidString)])
+            }
+            await sendAutomations(onlyIfChanged: true)
+        case .removeAutomation(let id):
+            guard features.contains(CompanionFeature.automations) else { return true }
+            await server.automations.remove(id)
+            logger.info("removed an automation", metadata: ["automation": .string(id.uuidString)])
+            await sendAutomations(onlyIfChanged: true)
         case .pinProject(let projectID, let pinned):
             server.projects.pin(projectID, pinned)
             await sendProjects()
@@ -847,6 +890,15 @@ final actor Connection {
     }
 
     static let notYet = "lnxbenchd can't do that yet."
+
+    /// The automations and their latest runs, to a client with the
+    /// automations feature: after `features`, and whenever they change.
+    private func sendAutomations(onlyIfChanged: Bool = false) async {
+        let list = await server.automations.list
+        guard !onlyIfChanged || list != lastAutomations else { return }
+        lastAutomations = list
+        await send(.automations(list))
+    }
 
     /// The case name only: never the token or a prompt.
     static func name(of message: ClientMessage) -> String {
@@ -925,6 +977,7 @@ final actor Connection {
                 await server.usage.refresh(ifOlderThan: 600)
                 await sendUsage(onlyIfChanged: true)
             }
+            if features.contains(CompanionFeature.automations) { await sendAutomations(onlyIfChanged: true) }
             if features.contains(CompanionFeature.planUsage) {
                 let usage = await sessions.planUsage()
                 if usage != lastPlanUsage {

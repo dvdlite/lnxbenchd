@@ -18,6 +18,7 @@ format, and draws a message box. What it does with a message:
 Transcripts go where Claude Code keeps them, in a Claude folder next to the
 state directory (`<state>/../claude/projects/<folder>/<session>.jsonl`), so
 lnxbenchd finds them as past sessions. `--resume <id>` carries one on.
+`--model` and `--effort` are noted in fake-launches.jsonl beside them.
 """
 import datetime, json, os, re, select, subprocess, sys, termios, tty, uuid
 
@@ -26,6 +27,7 @@ settings = {}
 status_line = None
 prompt = None
 resume = None
+launch = {}
 while args:
     arg = args.pop(0)
     if arg == "--settings":
@@ -35,6 +37,8 @@ while args:
             status_line = loaded.get("statusLine", {}).get("command")
     elif arg == "--resume":
         resume = args.pop(0)
+    elif arg in ("--model", "--effort"):
+        launch[arg[2:]] = args.pop(0)
     elif not arg.startswith("-"):
         prompt = arg
 
@@ -43,6 +47,10 @@ state_file = os.environ.get("BENCH_STATE_FILE", "/tmp/fake-claude-state")
 state_dir = os.path.dirname(os.path.dirname(state_file))
 mangled = "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd())
 folder = os.path.join(os.path.dirname(state_dir), "claude", "projects", mangled)
+if launch:
+    # What it was started on, for tests, beside its transcripts.
+    with open(os.path.join(os.path.dirname(state_dir), "fake-launches.jsonl"), "a") as f:
+        f.write(json.dumps(dict(launch, cwd=os.getcwd())) + "\n")
 os.makedirs(folder, exist_ok=True)
 transcript = os.path.join(folder, session + ".jsonl")
 if resume and not os.path.exists(transcript):
@@ -122,21 +130,24 @@ def handle(text):
         sys.exit(0)
     fire("UserPromptSubmit", {"prompt": text})
     write({"type": "user", "message": {"role": "user", "content": text}})
-    if "ask" in text:
+    # What it does is up to the first line's words, so what follows (like
+    # an automation's note about not stopping to ask) doesn't count.
+    words = text.split("\n")[0]
+    if "ask" in words:
         tool = {"tool_name": "Bash", "tool_input": {"command": "touch made-by-fake", "description": "Make a file"}}
         fire("PreToolUse", tool, "Bash")
         fire("Notification", {"message": "Claude needs your permission to use Bash", "notification_type": "permission_prompt"},
              "permission_prompt")
         pending = "permission"
         draw("Bash command\n\n  touch made-by-fake\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No")
-    elif "question" in text:
+    elif "question" in words:
         tool = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [
             {"question": "Pick a colour", "header": "Colour", "multiSelect": False,
              "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue", "description": "Cool"}]}]}}
         fire("PreToolUse", tool, "AskUserQuestion")
         pending = "question"
         draw("Pick a colour\n❯ 1. Red\n  2. Blue")
-    elif "agent" in text:
+    elif "agent" in words:
         folder = os.path.join(transcript[:-len(".jsonl")], "subagents")
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "agent-fake1.meta.json"), "w") as f:
@@ -146,7 +157,7 @@ def handle(text):
                 {"type": "tool_use", "name": "Bash", "input": {"command": "ls", "description": "List files"}}]}}) + "\n")
         fire("SubagentStop", {"agent_id": "fake1"})
         finish("The agent looked around.")
-    elif "slow" in text:
+    elif "slow" in words:
         pending = "working"
         draw("✻ Working…")
     else:

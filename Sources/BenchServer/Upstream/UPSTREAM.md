@@ -84,6 +84,17 @@ features lnxbenchd doesn't have; `Subprocess` uses posix_spawn);
 `AgentTerminalDriver` requirements for screen-watched agents (Codex,
 Antigravity).
 
+`Sources/BenchServer/Automations.swift` (lnxbenchd's, not in this folder)
+is upstream's `Bench/Model/Automations.swift` as an actor: the same rules
+and wording, with what it needs (start, look, percentUsed, tidy, announce)
+handed in as `Hooks` instead of closures set by the app, and a loop in
+place of the Timer and wake notification. `AutomationRunner.swift` follows
+upstream's `AutomationRunner` (`start`, `tidy`, `sight`) and BenchApp's
+`percentUsed` and `announce` on lnxbenchd's projects, tabs and
+notifications (D-019). `Tests/BenchServerTests/Upstream/AutomationsTests.swift`
+is upstream's `AutomationsTests`, awaiting the actor and with its hooks in a
+`Harness`; the sheet's `AutomationDraftTests` aren't copied.
+
 `Sources/BenchServer/LocalPages.swift` (lnxbenchd's) follows upstream's
 `Bench/Companion/ArtifactTabs.swift` `read`: the same limit, revision and
 scoping (`LocalArtifacts.page`). No project lists pages as open in tabs

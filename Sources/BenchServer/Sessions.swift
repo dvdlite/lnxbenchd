@@ -549,6 +549,9 @@ public actor Sessions {
 
     func has(_ id: UUID) -> Bool { tabs[id] != nil }
 
+    /// One tab as a client sees it, once tmux and the hooks have been read.
+    func companionSession(id: UUID) -> CompanionSession? { live[id].map(companionSession) }
+
     /// The tabs open in a project folder.
     func tabs(inProject path: String) -> [UUID] {
         tabs.values.filter { $0.projectPath == path }.map(\.id)
@@ -675,9 +678,13 @@ public actor Sessions {
 
     /// Starts Claude Code in a new tab in `projectPath`, with `prompt` as
     /// its first message, or picking up the conversation `resuming`.
-    func start(projectPath: String, prompt: String?, resuming: String? = nil) async throws -> UUID {
+    /// `model` (as Claude Code's `--model` takes it) and `effort` start it
+    /// on those, as an automation's run does; nil leaves each to Claude.
+    func start(
+        projectPath: String, prompt: String?, resuming: String? = nil, model: String? = nil, effort: EffortLevel? = nil
+    ) async throws -> UUID {
         let id = UUID()
-        try await launch(id, projectPath: projectPath, prompt: prompt, resuming: resuming)
+        try await launch(id, projectPath: projectPath, prompt: prompt, resuming: resuming, model: model, effort: effort)
         tabs[id] = Tab(id: id, projectPath: projectPath, created: .now)
         save()
         await refresh(force: true)
@@ -685,7 +692,9 @@ public actor Sessions {
     }
 
     /// Starts Claude Code in tab `id`'s tmux session.
-    private func launch(_ id: UUID, projectPath: String, prompt: String?, resuming: String?) async throws {
+    private func launch(
+        _ id: UUID, projectPath: String, prompt: String?, resuming: String?, model: String? = nil, effort: EffortLevel? = nil
+    ) async throws {
         try StateDirectory.prepare(sessionsFolder)
         try StateDirectory.prepare(stateFolder)
         let userStatusLine = ClaudeHooks.userStatusLine(in: projectPath, home: claudeHome)
@@ -699,6 +708,9 @@ public actor Sessions {
         ]
         if let own = userStatusLine?["command"] as? String, !own.isEmpty { environment["BENCH_USER_STATUS_LINE"] = own }
         var command = "exec \(claudeCommand) --settings \(shellQuote(hooksFile.path))"
+        // As upstream's `ClaudeProvider`: after the command's own flags, so these win.
+        if let model { command += " --model \(shellQuote(model))" }
+        if let effort { command += " --effort \(effort.rawValue)" }
         if let resuming {
             command += " --resume \(shellQuote(resuming))"
         } else if let prompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
