@@ -1,14 +1,17 @@
 import BenchCore
 import Foundation
 
-/// The pages Claude has published for each project, found in the project's
-/// Claude Code transcripts, newest update first.
+/// The pages made for each project, newest update first: the ones Claude
+/// published, found in the project's Claude Code transcripts, and the
+/// ones any agent made on this Mac with `bench artifact new`.
 // lnxbenchd: an enum of the reading only; the observable cache, `refresh`
 // and `links(for:)` (the Mac's views) are left out.
 enum ArtifactLibrary {
     // lnxbenchd: `claudeHome` passed in (one Claude folder), and read
     // synchronously; the caller runs it off the connection's work.
-    static func load(path: String, claudeHome: URL) -> [ArtifactLink] {
+    // lnxbenchd: pages in the project's `.bench/artifacts` only with
+    // `includingLocal`, for clients that can ask for them (artifactPages).
+    static func load(path: String, claudeHome: URL, includingLocal: Bool = false) -> [ArtifactLink] {
         let titles = Dictionary(SessionHistory.load(projectPath: path, claudeHome: claudeHome).map { session in
             (session.id, session.title ?? session.firstPrompt.map { $0.count > 60 ? String($0.prefix(59)) + "…" : $0 })
         }, uniquingKeysWith: { first, _ in first })
@@ -47,7 +50,14 @@ enum ArtifactLibrary {
                 }
             }
             for (url, best) in bestTitles { byURL[url]?.title = best.title }
-            return byURL.values
+            // lnxbenchd: Claude is the only agent here.
+            let local: [ArtifactLink] = !includingLocal ? [] : LocalArtifacts.links(inProject: URL(fileURLWithPath: path), agentName: { $0 == "claude" ? "Claude" : nil })
+                .map { link in
+                    var link = link
+                    link.sessionTitle = link.sessionID.flatMap { titles[$0] ?? nil }
+                    return link
+                }
+            return (Array(byURL.values) + local)
                 .map { link in
                     var link = link
                     if link.title.isEmpty { link.title = "Untitled page" }

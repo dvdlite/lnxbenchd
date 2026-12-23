@@ -73,7 +73,7 @@ actor TranscriptStreamer {
             // Let go of to save memory, but its line is known: read the
             // page before it straight from the file, and keep nothing.
             guard let at = state.lineStarts[id], at > 0, let handle = FileHandle(forReadingAtPath: path) else { return ([], false) }
-            let read = Self.readBackward(handle, end: at, want: count, options: options)
+            let read = Self.readBackward(handle, path: path, end: at, want: count, options: options)
             try? handle.close()
             for message in read.messages { state.lineStarts[message.id] = read.parsedFrom }
             states[tabID] = state
@@ -82,7 +82,7 @@ actor TranscriptStreamer {
         // What's kept may not reach back far enough: before what was
         // parsed, or before what was let go of. Read on from there.
         if index < count, let from = Self.unreadStart(state), let handle = FileHandle(forReadingAtPath: path) {
-            let read = Self.readBackward(handle, end: from, want: count - index, options: options)
+            let read = Self.readBackward(handle, path: path, end: from, want: count - index, options: options)
             try? handle.close()
             for message in read.messages { state.lineStarts[message.id] = read.parsedFrom }
             state.messages.insert(contentsOf: read.messages, at: 0)
@@ -171,6 +171,7 @@ actor TranscriptStreamer {
             fresh.append(contentsOf: parsed)
             lineStart += UInt64(line.count) + 1
         }
+        MarkdownImages.attach(&fresh, transcript: state.path)
         PlanText.fill(&fresh, lastFile: &state.planFile)
         state.messages.append(contentsOf: fresh)
         return false
@@ -199,7 +200,7 @@ actor TranscriptStreamer {
             partial = Data(tail[tail.index(after: lastNewline)...])
             lineEnd = end - UInt64(partial.count)
         }
-        let read = readBackward(handle, end: lineEnd, want: keptLimit(options), options: options)
+        let read = readBackward(handle, path: state.path, end: lineEnd, want: keptLimit(options), options: options)
         state.messages = read.messages
         for message in read.messages { state.lineStarts[message.id] = read.parsedFrom }
         PlanText.fill(&state.messages, lastFile: &state.planFile)
@@ -211,7 +212,7 @@ actor TranscriptStreamer {
     /// Parses whole lines backward from `end` (a line boundary) until
     /// there are `want` messages or the file's start. Returns them, oldest
     /// first, and the byte where the oldest parsed line starts.
-    private static func readBackward(_ handle: FileHandle, end: UInt64, want: Int,
+    private static func readBackward(_ handle: FileHandle, path: String, end: UInt64, want: Int,
                                      options: TranscriptParser.Options) -> (messages: [TranscriptMessage], parsedFrom: UInt64) {
         var messages: [TranscriptMessage] = []
         var parsedFrom = end
@@ -232,6 +233,7 @@ actor TranscriptStreamer {
             for line in data.split(separator: UInt8(ascii: "\n")) {
                 earlier.append(contentsOf: format.messages(in: Data(line), options: options))
             }
+            MarkdownImages.attach(&earlier, transcript: path)
             var planFile: String?
             PlanText.fill(&earlier, lastFile: &planFile)
             messages = earlier + messages

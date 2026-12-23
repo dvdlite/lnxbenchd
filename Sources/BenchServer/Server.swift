@@ -48,6 +48,7 @@ public struct Server: Sendable {
         CompanionFeature.imagePreviews, CompanionFeature.editFiles, CompanionFeature.placement,
         CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.previews, CompanionFeature.usage,
         CompanionFeature.shortcuts, CompanionFeature.sideQuestions, CompanionFeature.sendTasks, CompanionFeature.fileParts,
+        CompanionFeature.artifactPages,
     ]
     /// What this server offers: `features`, with the lock screen dashboard
     /// unless it's turned off, and adding projects and the project menu
@@ -723,8 +724,18 @@ final actor Connection {
         case .artifacts(let projectID):
             guard let project = server.projects.project(projectID) else { return true }
             let home = sessions.claudeHome
-            let links = await Task.detached(priority: .utility) { ArtifactLibrary.load(path: project.path, claudeHome: home) }.value
+            let local = features.contains(CompanionFeature.artifactPages)
+            let links = await Task.detached(priority: .utility) {
+                ArtifactLibrary.load(path: project.path, claudeHome: home, includingLocal: local)
+            }.value
             await send(.artifacts(projectID: projectID, links: links))
+        case .artifactPage(let projectID, let url):
+            guard features.contains(CompanionFeature.artifactPages), let project = server.projects.project(projectID) else { return true }
+            let name = server.config.name
+            let page = await Task.detached(priority: .userInitiated) {
+                LocalPages.read(url, inProject: URL(fileURLWithPath: project.path), host: name)
+            }.value
+            await send(.artifactPage(projectID: projectID, page: page))
         case .tunnel(let frame):
             guard features.contains(CompanionFeature.previews) else { return true }
             if previews == nil {

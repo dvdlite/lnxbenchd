@@ -19,10 +19,11 @@ keep upstream's internal access.
 | `TranscriptUsage.swift` | `Bench/Terminal/TranscriptUsage.swift` | the reader's `update(path:completion:)` is `read(path:)`, returning the info; a lock in place of the dispatch queue; Claude's lines only |
 | `Git.swift` | `Bench/Git/Git.swift` | `run` on `Subprocess` (posix_spawn) in place of Process and `Tools.git`, with its input and timeout passed on (`Subprocess` kills with SIGKILL); the ProfrawLitter sweep left out |
 | `FileLister.swift` | `FileLister` and `FileReader` from `Bench/Git/FileListMonitor.swift` | each path copied out of its `Data` slice before decoding (a slice can trap `String(decoding:)` on Linux); the FSEvents monitor left out (`Repos` reads on lnxbenchd's tick) |
-| `ArtifactLibrary.swift` | `Bench/Model/ArtifactLibrary.swift` | an enum with `load(path:claudeHome:)` and its scanner, read synchronously; one Claude folder, Claude's transcripts only; the observable cache left out |
+| `ArtifactLibrary.swift` | `Bench/Model/ArtifactLibrary.swift` | an enum with `load(path:claudeHome:includingLocal:)` and its scanner, read synchronously; one Claude folder, Claude's transcripts only; the observable cache left out; the pages in `.bench/artifacts` only for clients with the artifactPages feature (older ones can't open them), with Claude the only agent name |
 | `DayActivity.swift` | `DayReader` and `WaitLog` from `Bench/Model/DayActivity.swift` | the reader takes `claudeHome` and reads Claude's transcripts only; the wait log is one per server, in the state directory, behind a lock; `DayActivity` itself is `Sources/BenchServer/Day.swift`, lnxbenchd's own |
 | `UsageLedger.swift` | `ModelPrice`, `UsageTally`, `UsageBucket` and `UsageLedger` from `Bench/Model/UsageLedger.swift`; `companionUsage` from `Bench/Companion/CompanionExtras+Mac.swift`; `ModelFamily` (its name) from `Bench/Views/UsageView.swift` | an actor over one Claude folder, saved in the state directory; `refresh(ifOlderThan:)` for the Mac's pacing; background calls and the DEBUG report left out; `paysPerToken` and `provider` not said; `memmem`'s needle unwrapped for Linux |
 | `TranscriptStreamer.swift` | `Bench/Companion/TranscriptStreamer.swift` | an actor whose methods return what upstream passed to main-thread completions; Claude's format only; pictures not shrunk (`ImagePreviews` not copied) |
+| `MarkdownImages.swift` | `Bench/Companion/MarkdownImages.swift` | no ImageIO or UTType: a file is a picture by its first bytes (`mediaType(of:)`, the kinds ImageIO draws), and its size is measured by `ImagePreviews` (ImageMagick); `~` expanded by hand; the regex without `nonisolated(unsafe)` (Sendable on Linux). Attached where upstream does: the streamer's reads and `ImagePreviews.find` |
 
 `Sources/BenchServer/Shortcuts.swift`, `SideQuestions.swift` and `Tasks.swift`
 (lnxbenchd's, not in this folder) follow upstream's `TabShortcuts`,
@@ -83,9 +84,13 @@ features lnxbenchd doesn't have; `Subprocess` uses posix_spawn);
 `AgentTerminalDriver` requirements for screen-watched agents (Codex,
 Antigravity).
 
-Not taken from the 2026-12-23 update: `ArtifactLibrary`'s pages made with
-`bench artifact` (lnxbenchd has no `bench` command), `TranscriptStreamer`'s
-`MarkdownImages.attach` (pictures a reply names, from `Bench/Companion/MarkdownImages.swift`),
+`Sources/BenchServer/LocalPages.swift` (lnxbenchd's) follows upstream's
+`Bench/Companion/ArtifactTabs.swift` `read`: the same limit, revision and
+scoping (`LocalArtifacts.page`). No project lists pages as open in tabs
+(`artifactTabs`): lnxbenchd has no browser tabs.
+
+Not taken from the 2026-12-23 update: `bench artifact` itself (lnxbenchd
+has no `bench` command, and upstream doesn't tell Claude about it),
 `SessionHistory.transcript(ofSession:)` and `AgentTerminalDriver`'s
 `finishedUpdate` and `StartupPrompt.updates` (Codex's self-update). Taken
 by hand into lnxbenchd's own files: the Claude tab's `Interrupt` hook and

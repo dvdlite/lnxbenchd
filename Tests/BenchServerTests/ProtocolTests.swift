@@ -256,6 +256,39 @@ import Testing
         #expect(problem != nil)
     }
 
+    /// Pages made as files in the project's `.bench/artifacts`: listed with
+    /// the project's artifacts for clients that can open them, and sent
+    /// whole when asked for. Nothing else on the host is.
+    @Test func localPagesOverTheWire() async throws {
+        let f = try fixture()
+        let pages = f.project.appendingPathComponent(LocalArtifacts.folder)
+        try FileManager.default.createDirectory(at: pages, withIntermediateDirectories: true)
+        let info = LocalArtifacts.Info(title: "Settings redesign", agent: "claude", created: .now)
+        let html = "<!doctype html><head>\(info.metaTag)<title>Settings redesign</title></head><body>Hi</body>"
+        try Data(html.utf8).write(to: pages.appendingPathComponent("settings-redesign.html"))
+        try Data("<p>secret</p>".utf8).write(to: f.project.appendingPathComponent("outside.html"))
+        let id = Projects.id(for: f.project.path)
+        let page = pages.appendingPathComponent("settings-redesign.html").standardizedFileURL.absoluteString
+        let outside = f.project.appendingPathComponent("outside.html").absoluteString
+        let result = try await talk(
+            f.server,
+            send: [
+                .hello(token: f.token, device: "x"), .features([CompanionFeature.artifacts, CompanionFeature.artifactPages]),
+                .artifacts(projectID: id), .artifactPage(projectID: id, url: outside), .artifactPage(projectID: id, url: page),
+            ],
+            until: { if case .artifactPage(_, let page) = $0 { return page.html != nil } else { return false } })
+        let links = result.messages.compactMap { if case .artifacts(_, let links) = $0 { links } else { nil } }.first
+        #expect(links?.map(\.url) == [page])
+        #expect(links?.first?.title == "Settings redesign")
+        #expect(links?.first?.agentName == "Claude")
+        #expect(links?.first?.isLocal == true)
+        let answers = result.messages.compactMap { if case .artifactPage(_, let page) = $0 { page } else { nil } }
+        #expect(answers.count == 2)
+        #expect(answers.first?.html == nil && answers.first?.problem != nil)
+        #expect(answers.last?.html == html)
+        #expect(answers.last?.revision.isEmpty == false)
+    }
+
     @Test func openFilesGetTheirColorsAfterTheText() async throws {
         let f = try fixture()
         let text = "struct Box { let size = 42 }\n"
