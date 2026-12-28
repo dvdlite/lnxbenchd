@@ -32,6 +32,29 @@ tool calls, and look at their changes and files.
 > by Workbench or its author; please don't report lnxbenchd problems to
 > Workbench.
 
+## lnxbenchd or workbench-host?
+
+Since version 0.20, Workbench has its own Linux server,
+[`workbench-host`](https://github.com/mattbirchler/workbench/blob/main/docs/linux-host.md),
+made by Workbench's author. If it does what you need, start there: it's
+the official one, it installs with one command, it sets up Tailscale Serve
+for you, and it can connect through Workbench's relay with no open port.
+
+The two grew separately, from the same Workbench code. As of Workbench
+0.20, lnxbenchd also has:
+
+- the Changes panel, diffs and code review, and browsing and editing files
+- agents on their own branches (worktrees)
+- tab shortcuts, `/btw` side questions, the Usage page and the day's timeline
+- automations, and the dev servers running in tabs, with previews
+- tabs that keep running when the server restarts (they live in tmux, and
+  you can attach to one yourself)
+
+`workbench-host` keeps each session inside its own process, so a restart
+ends running turns and resumes them. lnxbenchd has no relay transport
+([D-012](docs/decisions.md)) and needs a TLS proxy or Tailscale Serve in front. The apps treat
+lnxbenchd as a Mac, so nothing it offers is hidden from them.
+
 ## How it works
 
 - **The client is unchanged.** lnxbenchd works with the official Workbench
