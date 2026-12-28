@@ -57,6 +57,16 @@ public enum Doctor {
         add(
             "claude", claude.status == 0 && path.hasPrefix("/"),
             claude.status == 0 && path.hasPrefix("/") ? "\(path), from \(shell) -lic" : "\(shell) -lic doesn't find claude")
+        if claude.status == 0, path.hasPrefix("/") {
+            // Through the same shell as tabs: a token may be set only there.
+            let status = await Subprocess.run(
+                [shell, "-lic", "claude auth status"], environment: Tmux.agentEnvironment(), timeout: 30)
+            let login = claudeLogin(fromStatus: status.output)
+            add(
+                "claude login", login?.loggedIn ?? true,
+                login.map(describe) ?? "couldn't tell: claude auth status gave no answer (an older Claude Code?)",
+                optional: login == nil)
+        }
 
         let magick = await Subprocess.run(["magick", "-version"])
         add(
@@ -73,6 +83,27 @@ public enum Doctor {
         add("notifications", config.pushRelay != nil, config.pushRelay?.absoluteString ?? "off (push_relay)", optional: true)
         add("lock screen dashboard", true, config.dashboard.rawValue, optional: true)
         return checks
+    }
+
+    /// Whether `claude auth status` says it's logged in, and how. Its JSON
+    /// may come after a login shell's banner. Nil when there's no answer.
+    static func claudeLogin(fromStatus output: String) -> (loggedIn: Bool, method: String?)? {
+        guard let loggedIn = output.firstMatch(of: /"loggedIn"\s*:\s*(true|false)/) else { return nil }
+        let method = output.firstMatch(of: /"authMethod"\s*:\s*"([^"]*)"/).map { String($0.1) }
+        return (loggedIn.1 == "true", method)
+    }
+
+    /// The login, for doctor's list. Never the account's name or address.
+    static func describe(_ login: (loggedIn: Bool, method: String?)) -> String {
+        guard login.loggedIn else {
+            return
+                "logged out: tabs open on Claude's sign-in, which Workbench can't show. Run claude auth login in a terminal on this host."
+        }
+        switch login.method {
+        case "oauth_token": return "logged in with a token (CLAUDE_CODE_OAUTH_TOKEN)"
+        case let method?: return "logged in (\(method))"
+        case nil: return "logged in"
+        }
     }
 
     /// Starts a shell in a tmux server of its own, types into it, reads the

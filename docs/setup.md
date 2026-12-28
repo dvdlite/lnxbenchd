@@ -247,7 +247,7 @@ running through a restart; clients reconnect on their own.
 | Workbench says the connection was lost or can't connect | `curl` from step 4 from that device; certificate and name; the proxy's log; is the device on the network the proxy allows? |
 | Connects, then "rejected" | the token: pair again with `--replace`. The journal shows the refusal. |
 | Every client logged as the proxy's address | `trusted_proxies`; with Docker and a Tailscale subnet router, SNAT (`docs/design.md`) |
-| Agents won't start, or start signed out | `lnxbenchd doctor` (claude from `bash -lic`); `claude_command` |
+| Agents won't start, or start signed out | `lnxbenchd doctor` (claude from `bash -lic`, and its login); `claude_command`. Signed out: run `claude auth login` in a terminal on the host (`/login` can't be sent from Workbench) |
 | Open Shell in Workbench lands on another machine | it runs `ssh -t <public_host>`: point that name at the host itself, or add a `Host` alias in the Mac's ssh config |
 | Open Shell says "Could not resolve hostname bench.example.com:5443" | Workbench before 0.17 passes `public_host` to ssh with its port: update Workbench, or add an alias to `~/.ssh/config` **on the Mac**: `Host bench.example.com:5443`, then `HostName bench.example.com` and `Port 22` (`User` if the account names differ; `HostKeyAlias <name>` to reuse a key the Mac already trusts under another name) |
 | No phone notifications | turned on in the phone app? `push_relay` not `"off"`? `lnxbenchd notify-test` |

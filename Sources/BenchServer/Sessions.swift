@@ -480,7 +480,10 @@ public actor Sessions {
             return
                 "/\(name) with nothing after it opens a picker in the terminal. Name one, like /\(name) \(name == "model" ? "sonnet" : "high")."
         }
-        if ["theme", "login"].contains(name) { return "/\(name) \(terminal)." }
+        if name == "login" {
+            return "/login \(terminal). Log in on the host instead: run claude auth login there, in an ssh session."
+        }
+        if name == "theme" { return "/theme \(terminal)." }
         guard SlashCommand.builtIn.contains(where: { $0.name == name && $0.opensInTerminal }) else { return nil }
         // These two need no terminal when told what to do.
         if ["resume", "export"].contains(name), !arguments.isEmpty { return nil }

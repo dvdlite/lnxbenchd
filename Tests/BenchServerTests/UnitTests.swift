@@ -282,6 +282,8 @@ struct TerminalOnlyCommandTests {
         #expect(Sessions.terminalOnlyProblem("/mcp") != nil)
         #expect(Sessions.terminalOnlyProblem("/resume")?.contains("Past Sessions") == true)
         #expect(Sessions.terminalOnlyProblem("/model")?.contains("/model sonnet") == true)
+        #expect(Sessions.terminalOnlyProblem("/login")?.contains("claude auth login") == true)
+        #expect(Sessions.terminalOnlyProblem("/theme") != nil)
     }
 
     @Test func commandsThatPrintAndOrdinaryMessagesGoThrough() {
@@ -364,5 +366,32 @@ struct YesNoPickerTests {
         #expect(Sessions.stepsToYes(in: nil) == nil)
         // A cursor on something else (a plan's options, say) isn't a Yes/No picker.
         #expect(Sessions.stepsToYes(in: " ❯ Keep planning\n   Yes") == nil)
+    }
+}
+
+/// `claude auth status`, as Claude Code 2.1.358 prints it (paths left out).
+struct DoctorLoginTests {
+    @Test func aLoginIsReadAfterAShellBanner() throws {
+        let output = """
+            ~ a banner from .bashrc ~
+            {
+              "loggedIn": true,
+              "authMethod": "oauth_token",
+              "apiProvider": "firstParty"
+            }
+            """
+        let login = try #require(Doctor.claudeLogin(fromStatus: output))
+        #expect(login.loggedIn)
+        #expect(Doctor.describe(login).contains("CLAUDE_CODE_OAUTH_TOKEN"))
+    }
+
+    @Test func loggedOutSaysWhatToDo() throws {
+        let login = try #require(Doctor.claudeLogin(fromStatus: #"{"loggedIn": false, "authMethod": "none"}"#))
+        #expect(!login.loggedIn)
+        #expect(Doctor.describe(login).contains("claude auth login"))
+    }
+
+    @Test func noAnswerIsUnknown() {
+        #expect(Doctor.claudeLogin(fromStatus: "error: unknown command 'auth'") == nil)
     }
 }
