@@ -59,7 +59,9 @@ chmod 600 ~/.config/lnxbenchd/config.toml
 
 Set at least:
 - `public_host`: the name from step 0, exactly as clients will use it (it
-  goes into the pairing link). No scheme, no path.
+  goes into the pairing link). No scheme, no path. A port is fine when
+  the proxy can't have 443 (`bench.example.com:5443`); Open Shell then
+  needs Workbench 0.17 or later, or the ssh alias under Troubleshooting.
 - `listen`: where the proxy reaches lnxbenchd (step 3). Default
   `127.0.0.1:48800`.
 - `trusted_proxies`: the proxy's address(es) as lnxbenchd sees them, so logs
@@ -247,6 +249,7 @@ running through a restart; clients reconnect on their own.
 | Every client logged as the proxy's address | `trusted_proxies`; with Docker and a Tailscale subnet router, SNAT (`docs/design.md`) |
 | Agents won't start, or start signed out | `lnxbenchd doctor` (claude from `bash -lic`); `claude_command` |
 | Open Shell in Workbench lands on another machine | it runs `ssh -t <public_host>`: point that name at the host itself, or add a `Host` alias in the Mac's ssh config |
+| Open Shell says "Could not resolve hostname bench.example.com:5443" | Workbench before 0.17 passes `public_host` to ssh with its port: update Workbench, or add an alias to `~/.ssh/config` **on the Mac**: `Host bench.example.com:5443`, then `HostName bench.example.com` and `Port 22` (`User` if the account names differ; `HostKeyAlias <name>` to reuse a key the Mac already trusts under another name) |
 | No phone notifications | turned on in the phone app? `push_relay` not `"off"`? `lnxbenchd notify-test` |
 | A new tab stays "starting", or says something in its terminal is waiting | attach with the command it shows and look: a question Claude Code asks before it starts. Ones lnxbenchd can read come to the app as a question card; the trust question can be answered for you with `trust_project_folders` |
 | A command like `/usage` is refused | expected: it opens a full-screen panel in Claude Code; run it in the terminal (`tmux -L lnxbenchd attach`) |
