@@ -6,8 +6,8 @@ Birchler; the licence is in `Licenses/workbench.txt`. Upstream's
 files carry no per-file headers.
 
 - Upstream: https://github.com/mattbirchler/workbench
-- Upstream commit: c34f0ac714aba3c37c8f1acba98cb078d722bd02 (2026-12-23, v0.19-88, iPhone 1.4.2-105)
-- Copied on: 2026-11-25; updated 2026-11-26, 2026-12-15 and 2026-12-23
+- Upstream commit: a048d7cebc92 (2026-12-27, v0.20-89, iPhone 1.4.2-107)
+- Copied on: 2026-11-25; updated 2026-11-26, 2026-12-15, 2026-12-23 and 2026-12-28
   (upstream changes merged three ways into the copies, new files copied)
 
 `make drift` lists what upstream changed in these files since that commit.
@@ -34,14 +34,15 @@ Not copied:
 
 Changed (every change is a Linux build fix; behaviour is unchanged):
 
+Upstream builds BenchKit on Linux itself since v0.20 (for its own Linux
+host), so the Crypto and FoundationNetworking imports, the random bytes
+and `CrossProjectEdits`' `memcmp` are its own now, and those copies match
+upstream exactly.
+
 | File | Change |
 |------|--------|
 | `ChatTiming.swift`, `Perf.swift` | `import OSLog` → `#if canImport(OSLog)`; on Linux `LinuxShims.swift` provides no-op `Logger`/`OSSignposter` |
-| `NotificationSeal.swift`, `OfflineQueue.swift`, `SelfSignedCertificate.swift`, `RelayChannel.swift`, `RelayRoom.swift` | `import CryptoKit` → `#if canImport(CryptoKit) … #else import Crypto` (swift-crypto, same API) |
-| `QueueRelay.swift`, `CompanionSocket.swift`, `RelayConnection.swift`, `RelayRoom.swift` | `import FoundationNetworking` when available (`URLRequest`, `URLSession`) |
-| `RelayChannel.swift`, `RelayRoom.swift` | `SecRandomCopyBytes` → `SystemRandomNumberGenerator` when `Security` isn't there (both are CSPRNGs) |
 | `SecureConnection.swift` | `codes.contains(URLError.Code(rawValue:))` → `codes.contains { $0.rawValue == error.code }`, because that initialiser is failable on Linux |
-| `CrossProjectEdits.swift` | `memcmp(a.baseAddress, b.baseAddress, n) == 0` → `bytes.prefix(n).elementsEqual(…)`, because Linux's `memcmp` takes non-optional pointers |
 | `DashboardActivity.swift` | `DashboardIcons.folder` is nil on Linux: `containerURL(forSecurityApplicationGroupIdentifier:)` (app groups) doesn't exist there |
 
 Ours, not upstream: `LinuxShims.swift`.

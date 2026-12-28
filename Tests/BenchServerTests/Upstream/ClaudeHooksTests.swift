@@ -142,6 +142,21 @@ struct ClaudeHooksTests {
         #expect(try askFiles(stateFile).isEmpty)
     }
 
+    /// An API error (a sign-in that ran out, a rate limit): Stop doesn't
+    /// run, only StopFailure. lnxbenchd: after upstream's efb7b12.
+    @Test func anAPIErrorEndsTheTurn() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bench-hooks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stateFile = folder.appendingPathComponent("tab")
+        try runAll("UserPromptSubmit", tool: "", input: #"{"prompt":"hi"}"#, stateFile: stateFile)
+        try runAll(
+            "StopFailure", tool: "", input: #"{"hook_event_name":"StopFailure","last_assistant_message":"Please run /login"}"#,
+            stateFile: stateFile)
+        #expect(try String(contentsOf: stateFile, encoding: .utf8) == "done")
+        #expect(FileManager.default.fileExists(atPath: stateFile.path + ".stop.json"))
+    }
+
     @Test func aSubagentOutsideAQuestionIsRecordedAsBefore() throws {
         // A subagent's permission prompt: approving it means work goes on.
         let bash = #"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#

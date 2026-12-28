@@ -1,7 +1,7 @@
 #if canImport(CryptoKit)
-    import CryptoKit
+import CryptoKit
 #else
-    import Crypto
+@preconcurrency import Crypto
 #endif
 import Foundation
 
@@ -87,14 +87,9 @@ public enum RelayHandshake {
     }
 
     static func hello(publicKey: Curve25519.KeyAgreement.PublicKey) -> Data {
-        var random = [UInt8](repeating: 0, count: 16)
-        #if canImport(Security)
-            _ = SecRandomCopyBytes(kSecRandomDefault, random.count, &random)
-        #else
-            // lnxbenchd: no Security on Linux; the system generator is a CSPRNG.
-            var generator = SystemRandomNumberGenerator()
-            for i in random.indices { random[i] = generator.next() }
-        #endif
+        // The system's generator, which is the secure one on every platform.
+        var generator = SystemRandomNumberGenerator()
+        let random = (0..<16).map { _ in UInt8.random(in: 0...255, using: &generator) }
         return Data([version]) + publicKey.rawRepresentation + Data(random)
     }
 

@@ -137,6 +137,12 @@ That is code execution as the host's user: **treat a token like an SSH key**.
   by its words (upstream's driver) and reads any other `❯` picker that ends in
   "Enter to …" off the screen, so the app gets a question card either way.
   If neither matches, the tab keeps showing the `tmux attach` command.
+  Notices between turns ("Autocompact now defaults to 400k tokens", in place
+  of the message box) are read the same way once a turn is done.
+- **Not a "headless" server.** Upstream's own Linux host (v0.20) sends the
+  `headless` feature, and the apps then hide Changes, Files, branch agents
+  and the inspector. lnxbenchd has all of those, so it doesn't send it and
+  the apps treat it as a Mac.
 - **Claude Code's wording changes.** From 2.1.341 its key hints are lowercase
   ("enter to confirm", "esc to close"), which broke every check that read
   them. Match hint text without regard to case, and keep a screen from the

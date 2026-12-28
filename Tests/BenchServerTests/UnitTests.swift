@@ -395,3 +395,53 @@ struct DoctorLoginTests {
         #expect(Doctor.claudeLogin(fromStatus: "error: unknown command 'auth'") == nil)
     }
 }
+
+/// What a finished turn says, and notices Claude Code puts up between turns.
+struct StopSummaryTests {
+    /// The Stop hook names the final message, which the transcript may not
+    /// have yet: that's the summary, not the transcript's last reply.
+    @Test func theStopHooksOwnMessageIsTheSummary() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lnxbenchd-stop-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let transcript = folder.appendingPathComponent("session.jsonl")
+        try #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"35"}]}}"#.appending("\n")
+            .write(to: transcript, atomically: true, encoding: .utf8)
+        let id = UUID()
+        try "done".write(to: folder.appendingPathComponent(id.uuidString), atomically: true, encoding: .utf8)
+        let stop: [String: Any] = ["transcript_path": transcript.path, "last_assistant_message": "**Even**, as you said."]
+        try JSONSerialization.data(withJSONObject: stop).write(to: folder.appendingPathComponent("\(id.uuidString).stop.json"))
+        let details = try #require(StateReader().read(folder: folder)[id])
+        #expect(details.summary == "Even, as you said.")
+    }
+
+    /// Claude Code 2.1.358 after a turn, from upstream's host tests.
+    static let autocompact = """
+        ● You picked Blue, and I created color.txt.
+
+        ✻ Churned for 3s · done 8:26 AM
+
+
+        ────────────────────────────────────────────────────────────
+          Autocompact now defaults to 400k tokens
+
+          Auto will now compact near 400k tokens instead of 1M. Quality should stay the same for most tasks at lower usage and
+          cost, especially on long sessions. You can change your model's compaction threshold at any time with /autocompact.
+
+          ❯ Apply (all models)
+            Apply (Haiku 5.5 only)
+            Keep 1M
+
+          enter to confirm · esc to close
+        """
+
+    @Test func aNoticeBetweenTurnsReadsAsAQuestion() throws {
+        #expect(ClaudeTerminalDriver().messageBox(in: Self.autocompact) == nil)
+        let prompt = try #require(StartupPicker.prompt(in: Self.autocompact))
+        // The heading and what it explains, as a startup picker's (upstream
+        // puts the explanation under the first option instead).
+        #expect(prompt.question.question.hasPrefix("Autocompact now defaults to 400k tokens\n\nAuto will now compact near 400k"))
+        #expect(prompt.question.options.map(\.label) == ["Apply (all models)", "Apply (Haiku 5.5 only)", "Keep 1M"])
+        #expect(prompt.answers.map(\.moves) == [[], [.downArrow], [.downArrow, .downArrow]])
+    }
+}

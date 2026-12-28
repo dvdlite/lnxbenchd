@@ -121,6 +121,19 @@ def finish(text):
 
 
 pending = None
+notice_options = ["Apply (all models)", "Apply (Haiku only)", "Keep 1M"]
+notice_cursor = 0
+
+
+def draw_notice(cursor):
+    global notice_cursor
+    notice_cursor = cursor
+    out = "\033[2J\033[H● Noted.\n\n" + "─" * 60 + "\n  Autocompact now defaults to 400k tokens\n\n  Auto will now compact sooner.\n\n"
+    for i, label in enumerate(notice_options):
+        out += ("  ❯ " if i == cursor else "    ") + label + "\n"
+    out += "\n  enter to confirm · esc to close\n"
+    sys.stdout.write(out)
+    sys.stdout.flush()
 
 
 def handle(text):
@@ -157,6 +170,12 @@ def handle(text):
                 {"type": "tool_use", "name": "Bash", "input": {"command": "ls", "description": "List files"}}]}}) + "\n")
         fire("SubagentStop", {"agent_id": "fake1"})
         finish("The agent looked around.")
+    elif "notice" in words:
+        # As Claude Code 2.1.358 did: a notice after the turn, in place of
+        # the message box, with its hints in lower case.
+        finish("Noted.")
+        pending = "notice"
+        draw_notice(0)
     elif "slow" in words:
         pending = "working"
         draw("✻ Working…")
@@ -263,6 +282,9 @@ try:
             mode = (mode + 1) % len(modes)
             draw()
             continue
+        if pending == "notice" and rest in ("[A", "[B"):
+            draw_notice(max(0, min(len(notice_options) - 1, notice_cursor + (1 if rest == "[B" else -1))))
+            continue
         if rest == "[A" and not line and queue:  # Up: the queue back to edit
             queue_op("popAll")
             line, queue = "\n".join(queue), []
@@ -290,6 +312,12 @@ try:
                 # As Claude Code does: a note in the transcript, no hook.
                 write({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}})
                 draw("Interrupted")
+            continue
+        if pending == "notice" and key in "\r\n":
+            pending = None
+            with open(".fake-notice-answer", "w") as f:
+                f.write(notice_options[notice_cursor])
+            draw()
             continue
         if pending == "permission" and key in "\r\n":
             pending = None

@@ -101,6 +101,24 @@ import Testing
         }
     }
 
+    /// A notice Claude Code puts up after a turn, in place of its message
+    /// box: a card, not a message typed into it as a pick.
+    @Test func aNoticeAfterATurnIsACard() async throws {
+        try await withFixture { f in
+            let id = try await f.sessions.start(projectPath: f.project.path, prompt: "notice")
+            let asking = try await f.waitFor(id, "the notice") { $0.questions != nil }
+            let question = try #require(asking.questions?.first)
+            #expect(question.question == "Autocompact now defaults to 400k tokens\n\nAuto will now compact sooner.")
+            #expect(question.options.map(\.label) == ["Apply (all models)", "Apply (Haiku only)", "Keep 1M"])
+            #expect(asking.activity == .waiting)
+            #expect(!asking.canReply)
+            #expect(await f.sessions.answerQuestions([CompanionAnswer(selected: [2])], in: id) == nil)
+            _ = try await f.waitFor(id, "the message box back") { $0.canReply && $0.questions == nil }
+            let answer = try? String(contentsOf: f.project.appendingPathComponent(".fake-notice-answer"), encoding: .utf8)
+            #expect(answer == "Keep 1M")
+        }
+    }
+
     @Test func trustProjectFoldersSaysYesForYou() async throws {
         try await withFixture(trustsProjectFolders: true) { f in
             try "trust".write(to: f.project.appendingPathComponent(".fake-startup"), atomically: true, encoding: .utf8)

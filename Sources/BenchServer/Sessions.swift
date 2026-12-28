@@ -403,9 +403,14 @@ public actor Sessions {
     /// A question asked in the terminal before the session starts (trust
     /// this folder?), read off the screen since no hook has run yet. One
     /// the driver doesn't know is still offered, read as a plain picker.
+    /// So is a notice Claude Code puts up between turns, in place of its
+    /// message box ("Autocompact now defaults to 400k tokens", with
+    /// "enter to confirm · esc to close"), as upstream's Linux host does.
     func startupPrompt(_ tab: Live) -> StartupPrompt? {
-        guard !tab.isRunning, let screen = tab.screen else { return nil }
-        return driver.startupPrompt(in: screen) ?? StartupPicker.prompt(in: screen)
+        guard let screen = tab.screen else { return nil }
+        guard tab.isRunning else { return driver.startupPrompt(in: screen) ?? StartupPicker.prompt(in: screen) }
+        guard tab.details?.state == .done, driver.messageBox(in: screen) == nil else { return nil }
+        return StartupPicker.prompt(in: screen)
     }
 
     /// Claude Code's plan picker, read off the screen while the hooks say

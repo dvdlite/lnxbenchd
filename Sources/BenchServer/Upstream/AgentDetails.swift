@@ -210,13 +210,17 @@ final class StateReader: @unchecked Sendable {
                         if let cached = summaryCache[key] {
                             said = cached
                         } else {
-                            let message = Self.lastAssistantMessage(transcript: path) ?? ""
+                            // Claude Code says what the final message was
+                            // when it stops. Its transcript may not have
+                            // that line yet, and reading it then gave the
+                            // turn before's reply.
+                            let stated = (json["last_assistant_message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                            let message = stated ?? Self.lastAssistantMessage(transcript: path) ?? ""
                             said = (MarkdownPlain.line(message, limit: 220), Self.closing(of: message))
-                            // lnxbenchd: the Stop hook can run before the final
-                            // message is in the transcript, when the last one
-                            // there is the turn before's. So for a while after
-                            // a stop it's read again each time, not kept.
-                            if Date().timeIntervalSince(modified ?? .distantPast) > 30 { summaryCache[key] = said }
+                            // lnxbenchd: read from the transcript, it may still
+                            // be the turn before's, so for a while after a
+                            // stop it's read again each time, not kept.
+                            if stated != nil || Date().timeIntervalSince(modified ?? .distantPast) > 30 { summaryCache[key] = said }
                         }
                         if !said.start.isEmpty {
                             details.summary = said.start
