@@ -1,3 +1,4 @@
+import BenchCore
 import Foundation
 import Testing
 @testable import BenchServer
@@ -443,5 +444,46 @@ struct StopSummaryTests {
         #expect(prompt.question.question.hasPrefix("Autocompact now defaults to 400k tokens\n\nAuto will now compact near 400k"))
         #expect(prompt.question.options.map(\.label) == ["Apply (all models)", "Apply (Haiku 5.5 only)", "Keep 1M"])
         #expect(prompt.answers.map(\.moves) == [[], [.downArrow], [.downArrow, .downArrow]])
+    }
+}
+
+/// Keys from another device's view of a terminal, as tmux names them.
+struct TerminalKeyNameTests {
+    @Test func namedKeysWithModifiers() {
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.returnKey))) == "Enter")
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.tab), shift: true)) == "BTab")
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.left), option: true)) == "M-Left")
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.up), shift: true)) == "S-Up")
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.pageUp))) == "PPage")
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.forwardDelete))) == "DC")
+        #expect(Tmux.tmuxName(of: TerminalKey(.character("c"), control: true)) == "C-c")
+    }
+
+    /// The Mac's own line editing becomes the terminal's; its other
+    /// shortcuts (switch tabs, close) aren't the program's.
+    @Test func theMacsShortcuts() {
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.left), command: true)) == "Home")
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.right), command: true)) == "End")
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.backspace), command: true)) == "C-u")
+        #expect(Tmux.tmuxName(of: TerminalKey(.named(.tab), control: true)) == nil)
+        #expect(Tmux.tmuxName(of: TerminalKey(.character("w"), command: true)) == nil)
+        #expect(Tmux.tmuxName(of: TerminalKey(.character("a"))) == nil)
+    }
+}
+
+/// Push tokens a phone asks to stop.
+struct PushUnregisterTests {
+    @Test func onlyTheDevicesOwnTokenIsForgotten() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lnxbenchd-push-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let devices = PushDevices(stateDirectory: folder)
+        let mine = String(repeating: "a", count: 64), theirs = String(repeating: "b", count: 64)
+        devices.register(token: mine, device: "phone", sealed: true)
+        devices.register(token: theirs, device: "other", sealed: true)
+        devices.forget(token: theirs, device: "phone")
+        #expect(devices.all.map(\.token).sorted() == [mine, theirs])
+        devices.forget(token: mine, device: "phone")
+        #expect(devices.all.map(\.token) == [theirs])
     }
 }

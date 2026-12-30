@@ -441,7 +441,8 @@ public actor Sessions {
             if tab.details?.questions != nil || planApproval(tab) != nil { return "Claude is asking you a question. Answer it first." }
             return "Claude is asking you something in its terminal. \(attachHint(tab.tab.id))"
         }
-        if Self.hasPanelOpen(screen: tab.screen, driver: driver) {
+        // One the driver can name, reply closes first (`TerminalPanels`).
+        if driver.openPanel(in: tab.screen) == nil, Self.hasPanelOpen(screen: tab.screen, driver: driver) {
             return "A panel (like /usage) is open in Claude Code's terminal, waiting for Esc. \(attachHint(tab.tab.id))"
         }
         return nil
@@ -783,9 +784,19 @@ public actor Sessions {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !images.isEmpty else { return "Nothing to send." }
         await refresh(force: true)
-        guard let tab = live[id] else { return "That session has ended." }
-        if let problem = replyProblem(tab) { return problem }
+        guard var tab = live[id] else { return "That session has ended." }
         if images.isEmpty, let problem = Self.terminalOnlyProblem(text) { return problem }
+        // A panel over the message box (Claude Code's settings, /mcp) would
+        // take the message instead of Claude: closed first, as upstream's
+        // `TerminalManager.remoteReply` does.
+        let panels = panels(id, asking: tab.details?.state == .waiting)
+        if driver.openPanel(in: tab.screen) != nil {
+            if let problem = await panels.makeWay(agent: "Claude Code") { return problem }
+            await refresh(force: true)
+            guard let after = live[id] else { return "That session has ended." }
+            tab = after
+        }
+        if let problem = replyProblem(tab) { return problem }
         let files = await pictures.save(images)
         if !images.isEmpty, files.isEmpty {
             return "Couldn't read \(images.count == 1 ? "that picture" : "those pictures"). PNG, JPEG, GIF and WebP work."
@@ -802,7 +813,54 @@ public actor Sessions {
         // Return has to reach the message box after the paste lands.
         try? await Task.sleep(for: .milliseconds(files.isEmpty ? driver.returnDelay : max(250, driver.returnDelay)))
         guard await tmux.press([.returnKey], in: id) else { return "Couldn't type into the terminal." }
-        return nil
+        // A command that opens a panel only the terminal shows is closed
+        // again and explained.
+        guard images.isEmpty, let command = SlashCommand.name(inMessage: text) else { return nil }
+        return await panels.problem(after: command)
+    }
+
+    /// Reads and closes the panels Claude Code opens over its message box.
+    func panels(_ id: UUID, asking: Bool) -> TerminalPanels {
+        TerminalPanels(
+            driver: driver, screen: { [tmux] in await tmux.screen(id) }, isAsking: { asking },
+            press: { [tmux] key in _ = await tmux.press([key], in: id) })
+    }
+
+    // MARK: The terminal, from another device
+
+    /// How many clients are showing each tab's terminal.
+    private var terminalWatchers: [UUID: Int] = [:]
+
+    /// What a tab's terminal shows, for a client showing it too. Nil for
+    /// one that isn't a tab here.
+    func terminalScreen(_ id: UUID) async -> TerminalScreen? {
+        guard tabs[id] != nil else { return nil }
+        return await tmux.terminalScreen(id)
+    }
+
+    func terminalInput(_ input: TerminalInput, in id: UUID) async {
+        guard tabs[id] != nil else { return }
+        await tmux.terminalInput(input, in: id)
+    }
+
+    /// A client started showing a tab's terminal. False for no such tab.
+    func watchTerminal(_ id: UUID) -> Bool {
+        guard tabs[id] != nil else { return false }
+        terminalWatchers[id, default: 0] += 1
+        return true
+    }
+
+    /// A client stopped showing it. Once nobody is, it's put back at its
+    /// latest output, in case it was scrolled back: Claude's message box is
+    /// read off the screen.
+    func unwatchTerminal(_ id: UUID) async {
+        guard let count = terminalWatchers[id] else { return }
+        if count > 1 {
+            terminalWatchers[id] = count - 1
+            return
+        }
+        terminalWatchers[id] = nil
+        if tabs[id] != nil { await tmux.leaveScrollback(id) }
     }
 
     // MARK: Queued messages
@@ -916,7 +974,7 @@ public actor Sessions {
         // Artifact tool's "Permanently delete …?" (❯ No / Yes): Return
         // there says no. Move to Yes and see that it's there first.
         if allow, let steps = Self.stepsToYes(in: await tmux.screen(id)), steps != 0 {
-            let key: TerminalKey = steps > 0 ? .downArrow : .upArrow
+            let key: AgentKey = steps > 0 ? .downArrow : .upArrow
             guard await tmux.press(Array(repeating: key, count: abs(steps)), in: id) else { return "Couldn't type into the terminal." }
             var onYes = false
             for _ in 0..<10 where !onYes {

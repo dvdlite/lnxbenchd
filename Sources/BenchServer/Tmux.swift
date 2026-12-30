@@ -1,3 +1,4 @@
+import BenchCore
 import Foundation
 #if canImport(Glibc)
     import Glibc
@@ -5,19 +6,8 @@ import Foundation
     import Musl
 #endif
 
-/// A key, as the drivers name them (upstream's `TerminalSurfaceView.SpecialKey`).
-enum TerminalKey: Equatable, Sendable {
-    case returnKey, escape
-    case rightArrow, downArrow, upArrow, backspace
-    /// Ctrl+Return: Claude Code's "send now" for queued messages.
-    case controlReturn
-    /// 1 through 9 on the top row: picks an option in Claude Code's pickers.
-    case digit(Int)
-    /// Shift+Tab: steps Claude Code to its next permission mode.
-    case backTab
-    /// N: opens the notes on the picked option.
-    case notes
-
+/// The keys the drivers press (upstream's `AgentKey`, in BenchCore), as tmux names them.
+extension AgentKey {
     /// The key as `tmux send-keys` names it.
     var tmuxName: String {
         switch self {
@@ -134,7 +124,7 @@ struct Tmux: Sendable {
         return result.status == 0 ? result.output : nil
     }
 
-    func press(_ keys: [TerminalKey], in tabID: UUID) async -> Bool {
+    func press(_ keys: [AgentKey], in tabID: UUID) async -> Bool {
         await run(["send-keys", "-t", Self.name(tabID) + ":"] + keys.map(\.tmuxName)).status == 0
     }
 
@@ -159,7 +149,7 @@ struct Tmux: Sendable {
         _ = await run(["kill-server"])
     }
 
-    private func run(_ arguments: [String], input: Data? = nil, startsServer: Bool = false) async -> Subprocess.Result {
+    func run(_ arguments: [String], input: Data? = nil, startsServer: Bool = false) async -> Subprocess.Result {
         var command = ["tmux", "-L", socket] + arguments
         // Under systemd the server would be in lnxbenchd's own cgroup, and a
         // restart of lnxbenchd would take every agent with it. Its own scope

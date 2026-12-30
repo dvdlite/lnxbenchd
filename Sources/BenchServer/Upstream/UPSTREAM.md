@@ -2,7 +2,7 @@
 
 These files come from upstream Workbench's Mac app (`Bench/`), not from
 BenchKit, at the same commit as `Sources/BenchCore`
-(a048d7cebc92, 2026-12-27). Since v0.20 upstream keeps some of them in
+(2c2c85f37c26dddd5f11d371dbafd602c86e0858, 2026-12-29). Since v0.20 upstream keeps some of them in
 BenchKit, shared with its own Linux host: `AgentTerminalDriver`,
 `ClaudeTerminalDriver` and `TranscriptStreamer` are now
 `BenchKit/Sources/BenchKit/<same name>.swift`, and the hooks and state
@@ -13,9 +13,9 @@ keep upstream's internal access.
 
 | File | From | Changes |
 |------|------|---------|
-| `AgentTerminalDriver.swift` | `Bench/Agents/AgentTerminalDriver.swift` | `import BenchCore`; `TerminalSurfaceView.SpecialKey` → `TerminalKey` (ours, in `Tmux.swift`) |
+| `AgentTerminalDriver.swift` | `Bench/Agents/AgentTerminalDriver.swift` | `import BenchCore`; `TerminalSurfaceView.SpecialKey` → `AgentKey` (upstream's, in BenchCore since v0.20; tmux's names for it in `Tmux.swift`) |
 | `AgentReader.swift` | `Bench/Terminal/AgentReader.swift` | `update(transcript:since:completion:)` is `read(transcript:since:)`, returning the agents; a lock in place of the dispatch queue; no `SubagentReading` |
-| `ClaudeTerminalDriver.swift` | `Bench/Agents/Claude/ClaudeTerminalDriver.swift` | as above; `abbreviatingWithTildeInPath` → `Paths.abbreviatingHome` (not on Linux) |
+| `ClaudeTerminalDriver.swift` | `Bench/Agents/Claude/ClaudeTerminalDriver.swift` | as above; `abbreviatingWithTildeInPath` → `Paths.abbreviatingHome` (not on Linux); `openPanel(in:)` from v0.21 |
 | `AgentHooks.swift` | `AgentHookCommands` and `shellQuote` from `Bench/Agents/AgentProvider.swift`; `hooks` and `ignoringSubagentsDuringPicker` from `Bench/Agents/Claude/ClaudeProvider.swift` | excerpts; left out: the `commandsChanged` hook (about the `bench` command), the PreModelSwitch hook, `diskAccessHint` (macOS's Full Disk Access) and the rest of `AgentProvider` (other agents' setup), `tomlQuote`; the status line step, `settings` and `userStatusLine` (one Claude folder, passed in) from `ClaudeProvider.swift`, and `statusLimits` from `Bench/Agents/Claude/ClaudePlanLimits.swift`, are in; the StopFailure hook (a turn that ends on an API error, as upstream's efb7b12) is in; `nonisolated(unsafe)` on the constant dictionaries (upstream's app target is main-actor by default) |
 | `AgentDetails.swift` | `AgentState`, `AgentDetails` and `read()` from `Bench/Terminal/AgentStateWatcher.swift`; `lastMessage(in:)` from `Bench/Agents/Claude/ClaudeTranscripts.swift` | the reading is `StateReader.read(folder:)`, called on lnxbenchd's tick instead of from a folder watch; the final message is the stop's own `last_assistant_message` (upstream's e79eb52), or else read from the transcript, and then not cached for the first 30 s after a stop but read again each time (the Stop hook can run before the message is written, when the last one is the previous turn's); no recaps (the summary is how the final message starts); notifications left out; upstream's per-file cache left out (lnxbenchd reads on its tick), as are `switchedEffort` and `switchedAt`, and the second read 1.5 s after a compaction (lnxbenchd reads transcripts on its tick anyway) |
 | `SessionHistory.swift` | `Bench/Terminal/SessionHistory.swift`; `folder(forProject:)` from `Bench/Agents/Claude/ClaudeTranscripts.swift` | excerpt: Claude only, one Claude folder (no accounts, no Codex), so `load` lists one folder; `file(ofSession:)` takes only file-name characters; `readClaude`, `textInCutOffLine` and `prompt` unchanged |
@@ -27,6 +27,7 @@ keep upstream's internal access.
 | `ArtifactLibrary.swift` | `Bench/Model/ArtifactLibrary.swift` | an enum with `load(path:claudeHome:includingLocal:)` and its scanner, read synchronously; one Claude folder, Claude's transcripts only; the observable cache left out; the pages in `.bench/artifacts` only for clients with the artifactPages feature (older ones can't open them), with Claude the only agent name |
 | `DayActivity.swift` | `DayReader` and `WaitLog` from `Bench/Model/DayActivity.swift` | the reader takes `claudeHome` and reads Claude's transcripts only; the wait log is one per server, in the state directory, behind a lock; `DayActivity` itself is `Sources/BenchServer/Day.swift`, lnxbenchd's own |
 | `UsageLedger.swift` | `ModelPrice`, `UsageTally`, `UsageBucket` and `UsageLedger` from `Bench/Model/UsageLedger.swift`; `companionUsage` from `Bench/Companion/CompanionExtras+Mac.swift`; `ModelFamily` (its name) from `Bench/Views/UsageView.swift` | an actor over one Claude folder, saved in the state directory; `refresh(ifOlderThan:)` for the Mac's pacing; background calls and the DEBUG report left out; `paysPerToken` and `provider` not said; `memmem`'s needle unwrapped for Linux |
+| `TerminalPanels.swift` | `BenchKit/Sources/BenchKit/TerminalPanels.swift` (v0.21) | not on the main actor: the screen, whether Claude is asking and the key press are async closures (tmux, from the `Sessions` actor), so `open` is an async function; internal access |
 | `TranscriptStreamer.swift` | `Bench/Companion/TranscriptStreamer.swift` | an actor whose methods return what upstream passed to main-thread completions; Claude's format only; pictures not shrunk (`ImagePreviews` not copied) |
 | `MarkdownImages.swift` | `Bench/Companion/MarkdownImages.swift` | no ImageIO or UTType: a file is a picture by its first bytes (`mediaType(of:)`, the kinds ImageIO draws), and its size is measured by `ImagePreviews` (ImageMagick); `~` expanded by hand; the regex without `nonisolated(unsafe)` (Sendable on Linux). Attached where upstream does: the streamer's reads and `ImagePreviews.find` |
 

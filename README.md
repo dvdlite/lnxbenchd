@@ -24,8 +24,8 @@ tool calls, and look at their changes and files.
 > Mac's sidebar. The day's timeline, the Usage page, the pages Claude
 > published or made as pages, tab shortcuts, `/btw` side questions, sending
 > tasks to several projects, automations (prompts sent to a new agent on a
-> schedule), and the dev servers running in tabs, with previews of them in
-> the app, work too.
+> schedule), the dev servers running in tabs, with previews of them in
+> the app, and a tab's terminal shown and typed into from the Mac, work too.
 > Claude Code only: no Codex (D-007). See [Roadmap](#roadmap).
 
 > lnxbenchd is an independent project. It isn't made, endorsed or supported
@@ -41,14 +41,14 @@ the official one, it installs with one command, it sets up Tailscale Serve
 for you, and it can connect through Workbench's relay with no open port.
 
 The two grew separately, from the same Workbench code. As of Workbench
-0.20, lnxbenchd also has:
+0.21, lnxbenchd also has:
 
 - the Changes panel, diffs and code review, and browsing and editing files
 - agents on their own branches (worktrees)
 - tab shortcuts, `/btw` side questions, the Usage page and the day's timeline
 - automations, and the dev servers running in tabs, with previews
 - tabs that keep running when the server restarts (they live in tmux, and
-  you can attach to one yourself)
+  you can attach to one yourself, or show its terminal on the Mac)
 
 `workbench-host` keeps each session inside its own process, so a restart
 ends running turns and resumes them. lnxbenchd has no relay transport
@@ -69,8 +69,9 @@ lnxbenchd as a Mac, so nothing it offers is hidden from them.
   (`tmux -L lnxbenchd`, never your default one). The agent reports what it's
   doing through the same hooks Workbench gives it, and lnxbenchd reads its
   screen and transcript and sends keystrokes. You can look in yourself:
-  `tmux -L lnxbenchd attach -t bench-<session id>`. Tabs keep running when
-  lnxbenchd restarts.
+  `tmux -L lnxbenchd attach -t bench-<session id>`, or from Workbench 0.21
+  on the Mac, show a tab's terminal and type into it there. Tabs keep
+  running when lnxbenchd restarts.
 - **Upstream code, kept in step.** The protocol types and the transcript
   parsing are copied from upstream's `BenchKit` into `Sources/BenchCore`,
   with small fixes for Linux. `make drift` shows what upstream has changed

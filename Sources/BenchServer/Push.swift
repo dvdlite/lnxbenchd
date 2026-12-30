@@ -66,6 +66,11 @@ public final class PushDevices: Sendable {
         update { $0.removeAll { $0.token == token } }
     }
 
+    /// Forgets a token a device asked to stop: only if it's that device's.
+    func forget(token: String, device: String) {
+        update { $0.removeAll { $0.token == token && $0.device == device } }
+    }
+
     private func update(_ change: (inout [Device]) -> Void) {
         let devices = list.withLock { devices -> [Device] in
             change(&devices)

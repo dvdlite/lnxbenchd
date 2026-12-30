@@ -119,6 +119,63 @@ import Testing
         }
     }
 
+    /// A command that opens a panel only the terminal shows: closed again,
+    /// and the sender told why (upstream's `TerminalPanels`).
+    @Test func aCommandThatOpensAPanelIsClosedAndExplained() async throws {
+        try await withFixture { f in
+            let id = try await f.sessions.start(projectPath: f.project.path, prompt: nil)
+            _ = try await f.waitFor(id, "Claude to be ready") { $0.canReply }
+            let problem = try #require(await f.sessions.reply("/panel", to: id))
+            #expect(problem.hasPrefix("/panel opens a panel in the terminal"))
+            let screen = await f.sessions.tmux.screen(id) ?? ""
+            #expect(ClaudeTerminalDriver().openPanel(in: screen) == nil)
+            #expect(ClaudeTerminalDriver().messageBox(in: screen) != nil)
+        }
+    }
+
+    /// A panel left open over the message box doesn't stop a message: it's
+    /// closed first, and the message reaches Claude.
+    @Test func aPanelInTheWayIsClosedBeforeAMessage() async throws {
+        try await withFixture { f in
+            let id = try await f.sessions.start(projectPath: f.project.path, prompt: nil)
+            _ = try await f.waitFor(id, "Claude to be ready") { $0.canReply }
+            #expect(await f.sessions.tmux.paste("/panel", in: id))
+            try? await Task.sleep(for: .milliseconds(200))
+            #expect(await f.sessions.tmux.press([.returnKey], in: id))
+            let open = try await f.waitFor(id, "the panel") { _ in true }
+            #expect(open.canReply)
+            #expect(await f.sessions.reply("hello", to: id) == nil)
+            _ = try await f.waitFor(id, "the reply") { $0.summary == "You said: hello" }
+        }
+    }
+
+    /// Another device's view of the terminal: the screen as rows, keys
+    /// typed into it, and scrolling back, put right once nobody watches.
+    @Test func theTerminalCanBeShownAndTypedIn() async throws {
+        try await withFixture { f in
+            let id = try await f.sessions.start(projectPath: f.project.path, prompt: nil)
+            _ = try await f.waitFor(id, "Claude to be ready") { $0.canReply }
+            #expect(await f.sessions.watchTerminal(id))
+            #expect(await !f.sessions.watchTerminal(UUID()))
+            let screen = try #require(await f.sessions.terminalScreen(id))
+            #expect(screen.columns > 0 && !screen.rows.isEmpty)
+            #expect(screen.rows.contains { $0.hasPrefix("❯") })
+            #expect(screen.rows.allSatisfy { !$0.hasSuffix(" ") })
+            #expect(screen.cursor != nil)
+
+            await f.sessions.terminalInput(.typed("hi there"), in: id)
+            await f.sessions.terminalInput(.key(TerminalKey(.named(.returnKey))), in: id)
+            _ = try await f.waitFor(id, "the reply") { $0.summary == "You said: hi there" }
+
+            await f.sessions.terminalInput(.scroll(lines: 3), in: id)
+            let scrolled = try #require(await f.sessions.terminalScreen(id))
+            #expect(scrolled.cursor == nil)
+            await f.sessions.unwatchTerminal(id)
+            let back = try #require(await f.sessions.terminalScreen(id))
+            #expect(back.cursor != nil)
+        }
+    }
+
     @Test func trustProjectFoldersSaysYesForYou() async throws {
         try await withFixture(trustsProjectFolders: true) { f in
             try "trust".write(to: f.project.appendingPathComponent(".fake-startup"), atomically: true, encoding: .utf8)

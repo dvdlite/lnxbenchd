@@ -136,8 +136,20 @@ def draw_notice(cursor):
     sys.stdout.flush()
 
 
+def draw_panel():
+    # As Claude Code's panels (/mcp, /config): a rule of ▔, the name under
+    # it with its tabs, and no message box until Escape.
+    sys.stdout.write("\033[2J\033[H" + "▔" * 60 + "\n  Settings  Status   Config\n\n  Current week  4% used\n\n  esc to close\n")
+    sys.stdout.flush()
+
+
 def handle(text):
     global pending
+    if text == "/panel":
+        # A built-in command: no hook, nothing in the transcript.
+        pending = "panel"
+        draw_panel()
+        return
     if text == "exit":
         fire("SessionEnd", {"reason": "prompt_input_exit"}, "prompt_input_exit")
         sys.exit(0)
@@ -302,6 +314,12 @@ try:
         if key == "\x7f":
             line = line[:-1]
             draw()
+            continue
+        if pending == "panel":
+            # Keys go to the panel, not the message box.
+            if key == "\x1b":
+                pending = None
+                draw()
             continue
         if key == "\x1b":
             if pending == "permission":

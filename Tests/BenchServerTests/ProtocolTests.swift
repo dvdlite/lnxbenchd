@@ -310,6 +310,56 @@ import Testing
         #expect(await f.server.automations.all.isEmpty)
     }
 
+    /// A Mac showing a tab's terminal: the whole screen first, then rows
+    /// as they change, with keys typed from there. Keys for a terminal it
+    /// isn't showing go nowhere.
+    @Test func aTerminalOverTheWire() async throws {
+        let f = try fixture()
+        let sessions = f.server.sessions
+        do {
+            try await terminalOverTheWire(f, sessions)
+        } catch {
+            await sessions.tmux.killServer()
+            throw error
+        }
+        await sessions.tmux.killServer()
+    }
+
+    private func terminalOverTheWire(_ f: Fixture, _ sessions: Sessions) async throws {
+        let id = try await sessions.start(projectPath: f.project.path, prompt: nil)
+        let other = try await sessions.start(projectPath: f.project.path, prompt: nil)
+        for tab in [id, other] {
+            for _ in 0..<100 where await sessions.companionSession(id: tab)?.canReply != true {
+                await sessions.refresh(force: true)
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        let result = try await talk(
+            f.server,
+            send: [
+                .hello(token: f.token, device: "x"), .features([CompanionFeature.terminal]),
+                .terminalInput(sessionID: other, input: .typed("unseen")),
+                .watchTerminal(sessionID: id), .terminalInput(sessionID: id, input: .typed("over the wire")),
+                .terminalInput(sessionID: id, input: .key(TerminalKey(.named(.returnKey)))),
+            ],
+            until: { message in
+                guard case .terminal(_, let update) = message else { return false }
+                return update.rows.contains { $0.text.contains("You said: over the wire") }
+            })
+        var screen: TerminalScreen?
+        var updates: [TerminalScreenUpdate] = []
+        for case .terminal(let sessionID, let update) in result.messages {
+            #expect(sessionID == id)
+            updates.append(update)
+            screen = update.applied(to: screen)
+        }
+        #expect(updates.first?.isWhole == true)
+        #expect(updates.dropFirst().contains { !$0.isWhole })
+        #expect(screen?.rows.contains { $0.contains("You said: over the wire") } == true)
+        let unseen = await sessions.tmux.screen(other) ?? ""
+        #expect(!unseen.contains("unseen"))
+    }
+
     @Test func openFilesGetTheirColorsAfterTheText() async throws {
         let f = try fixture()
         let text = "struct Box { let size = 42 }\n"

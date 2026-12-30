@@ -226,3 +226,27 @@ Mac's Automations page or the iPhone app. The rules are upstream's
 - There's no command-line equivalent of the Mac's `bench schedule` yet.
 
 Kept in `automations.json` in the state directory, with the last 300 runs.
+
+## D-020 The terminal on another Mac, command output, and push tokens — DECIDED 2026-12-30
+From Workbench 0.21, asked for by the maintainer:
+- **`terminal`:** a Mac can show a tab's terminal and type into it (Mac
+  only; the iPhone doesn't ask). The screen is `tmux capture-pane` as plain
+  rows with the cursor, four times a second while a Mac shows it and not at
+  all otherwise. Typing, pasting, keys and scrolling (tmux's copy mode) come
+  through only for a terminal that client is showing; the Mac's own
+  shortcuts aren't passed on. Once nobody shows it, a terminal scrolled back
+  goes back to its latest output, since Claude's message box is read off
+  the screen. This is what makes Claude's sign-in, its panels and pickers
+  lnxbenchd can't read usable from the Mac.
+- **`commands`:** what slash commands print was already in transcripts.
+  Offering it lets the apps send them. A panel Claude Code has open over its
+  message box is closed before a message is typed, and one a command opens
+  is closed again and explained (upstream's `TerminalPanels`). The built-in
+  commands lnxbenchd already refused with a reason (`/login`, `/resume`,
+  pickers) still are.
+- **`pushUnregister`:** a phone that turns notifications off or unpairs
+  stops getting them. Only its own token: one paired device can't turn off
+  another's.
+- **Not offered: `fcmPush`** (notifications for Android phones through
+  Firebase). Its app isn't out yet, and nobody here uses one. A
+  `registerPush` naming another service than Apple's is ignored.

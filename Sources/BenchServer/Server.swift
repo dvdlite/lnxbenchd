@@ -50,7 +50,8 @@ public struct Server: Sendable {
         CompanionFeature.imagePreviews, CompanionFeature.editFiles, CompanionFeature.placement,
         CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.previews, CompanionFeature.usage,
         CompanionFeature.shortcuts, CompanionFeature.sideQuestions, CompanionFeature.sendTasks, CompanionFeature.fileParts,
-        CompanionFeature.artifactPages, CompanionFeature.automations,
+        CompanionFeature.artifactPages, CompanionFeature.automations, CompanionFeature.terminal, CompanionFeature.commands,
+        CompanionFeature.pushUnregister,
     ]
     /// What this server offers: `features`, with the lock screen dashboard
     /// unless it's turned off, and adding projects and the project menu
@@ -374,6 +375,9 @@ final actor Connection {
     private var watchingFiles: [UUID: (listing: FileListing?, revision: Int?)] = [:]
     /// Conversations this client has open.
     private var watching: Set<UUID> = []
+    /// Tabs whose terminals this client shows, with the screen it was last
+    /// sent of each.
+    private var watchingTerminals: [UUID: TerminalScreen?] = [:]
     /// Its previews' tunnel streams, once it opens one.
     private var previews: PreviewTunnels?
     /// The side question last sent for each conversation it watches.
@@ -399,6 +403,7 @@ final actor Connection {
     nonisolated func run(_ inbound: WebSocketInboundStream) async {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.tick() }
+            group.addTask { await self.followTerminals() }
             do {
                 for try await message in inbound.messages(maxSize: Server.maxMessageSize) {
                     let data =
@@ -419,6 +424,8 @@ final actor Connection {
     private func finish() async {
         await previews?.reset()
         previews = nil
+        for id in watchingTerminals.keys { await sessions.unwatchTerminal(id) }
+        watchingTerminals = [:]
         if let device { logger.info("disconnected", metadata: ["device": .string(device)]) }
     }
 
@@ -646,7 +653,9 @@ final actor Connection {
                 .filePart(
                     projectID: projectID, path: path, offset: offset, length: length, part: part,
                     problem: part == nil ? "It may have been moved or deleted on \(server.config.name)." : nil))
-        case .registerPush(let token, let sealed):
+        case .registerPush(let token, let sealed, let service):
+            // Only Apple's: Firebase (Android) isn't offered (fcmPush).
+            guard service == nil else { return true }
             server.pushDevices.register(token: token, device: device, sealed: sealed == true)
             logger.info(
                 "registered for notifications",
@@ -654,6 +663,27 @@ final actor Connection {
                     "sealed": .stringConvertible(sealed == true),
                     "seal key": .stringConvertible(server.devices.sealKey(for: device) != nil),
                 ])
+        case .unregisterPush(let token):
+            // Only the device's own: one paired phone can't turn off another's.
+            server.pushDevices.forget(token: token, device: device)
+            logger.info("unregistered from notifications")
+        case .watchTerminal(let sessionID):
+            guard features.contains(CompanionFeature.terminal), watchingTerminals[sessionID] == nil,
+                await sessions.watchTerminal(sessionID)
+            else { return true }
+            watchingTerminals.updateValue(nil, forKey: sessionID)
+            logger.info("showing a terminal", metadata: ["session": .string(sessionID.uuidString)])
+            await sendTerminals()
+        case .unwatchTerminal(let sessionID):
+            guard watchingTerminals.removeValue(forKey: sessionID) != nil else { return true }
+            await sessions.unwatchTerminal(sessionID)
+        case .terminalInput(let sessionID, let input):
+            // Only a terminal it's showing: nobody types into one unseen.
+            guard watchingTerminals.keys.contains(sessionID) else { return true }
+            await sessions.terminalInput(input, in: sessionID)
+            // What the key did, without waiting for the next look.
+            try? await Task.sleep(for: .milliseconds(50))
+            await sendTerminals()
         case .notificationPrefs(let token, let muted):
             server.pushDevices.setMuted(muted, token: token, device: device)
         case .registerDashboard(let token, let ended):
@@ -939,6 +969,30 @@ final actor Connection {
     /// A client-chosen name, safe for one log line.
     static func printable(_ text: String) -> String {
         String(text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(64).map(Character.init))
+    }
+
+    // MARK: Terminals
+
+    /// Looks at the terminals this client shows four times a second, as
+    /// upstream's `CompanionServer.updateTerminalTimer` does, and at
+    /// nothing while it shows none.
+    private func followTerminals() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, !closing else { return }
+            if !watchingTerminals.isEmpty { await sendTerminals() }
+        }
+    }
+
+    /// Sends what changed in each terminal this client shows.
+    private func sendTerminals() async {
+        for (id, last) in watchingTerminals {
+            guard let screen = await sessions.terminalScreen(id) else { continue }
+            // Stopped showing it while the screen was read.
+            guard watchingTerminals[id] != nil, let update = screen.update(since: last) else { continue }
+            watchingTerminals.updateValue(screen, forKey: id)
+            await send(.terminal(sessionID: id, update: update))
+        }
     }
 
     // MARK: Timers

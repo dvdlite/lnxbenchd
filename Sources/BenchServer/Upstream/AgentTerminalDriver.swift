@@ -11,7 +11,7 @@ import Foundation
 /// A nil key, or a false capability, means the agent has no such thing,
 /// and the app leaves that control out.
 nonisolated protocol AgentTerminalDriver: Sendable {
-    typealias Key = TerminalKey
+    typealias Key = AgentKey
 
     // MARK: Keys
 
@@ -44,6 +44,10 @@ nonisolated protocol AgentTerminalDriver: Sendable {
 
     /// What's in the message box. Nil when it isn't on screen.
     func messageBox(in screen: String?) -> String?
+    /// The name of a panel the agent has open where its message box goes,
+    /// like Claude Code's settings. Not a question it's asking: Escape
+    /// closes a panel and nothing else.
+    func openPanel(in screen: String?) -> String?
     /// True when the message box holds the agent's own hint, not words
     /// someone typed.
     func isHint(_ box: String) -> Bool
@@ -72,7 +76,7 @@ nonisolated protocol AgentTerminalDriver: Sendable {
 
 /// One thing to do in an agent's picker: press a key, or type text.
 nonisolated enum AnswerStep: Equatable {
-    case key(TerminalKey)
+    case key(AgentKey)
     case text(String)
 }
 
@@ -84,11 +88,11 @@ nonisolated struct StartupPrompt: Sendable {
     /// How to pick one of the question's options.
     struct Answer: Sendable {
         /// Keys that move to the option, when the cursor doesn't start on it.
-        var moves: [TerminalKey] = []
+        var moves: [AgentKey] = []
         /// Words on the option's line, checked to be on the cursor's line
         /// after the moves and before confirming.
         var picked: String?
-        var confirm: TerminalKey = .returnKey
+        var confirm: AgentKey = .returnKey
     }
 
     var question: CompanionQuestion
@@ -108,5 +112,6 @@ nonisolated struct StartupPrompt: Sendable {
 
 nonisolated extension AgentTerminalDriver {
     func typed(_ message: String) -> String { message }
+    func openPanel(in screen: String?) -> String? { nil }
     var returnDelay: Int { 200 }
 }

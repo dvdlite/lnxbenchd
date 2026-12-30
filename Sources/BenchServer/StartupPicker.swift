@@ -49,7 +49,7 @@ enum StartupPicker {
             allowsOther: false)
         let answers = options.indices.map { i in
             StartupPrompt.Answer(
-                moves: Array(repeating: i > cursor ? TerminalKey.downArrow : .upArrow, count: abs(i - cursor)),
+                moves: Array(repeating: i > cursor ? AgentKey.downArrow : .upArrow, count: abs(i - cursor)),
                 picked: options[i].text)
         }
         return StartupPrompt(question: question, blocker: "is asking a question in its terminal", answers: answers)

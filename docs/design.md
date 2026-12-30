@@ -69,6 +69,15 @@ built from. A tab ends when Claude does, except when something else killed
 it (it never removed its session record, and had run for 10 s): then, as
 on the Mac, Claude starts again in the same tab, resuming its conversation.
 
+**A tab's terminal on another Mac** (D-020): `tmux capture-pane` as
+plain rows and the cursor, polled four times a second per client while it
+shows one, with only the rows that changed sent after the first screen.
+Keys go in with `send-keys`, scrolling uses tmux's copy mode, and a
+terminal nobody shows any more is taken out of it. Before a message is
+typed from a chat, a Claude Code panel over the message box is closed, and
+one a slash command opens is closed again and explained
+(`TerminalPanels`).
+
 **Automations** (D-019) are upstream's scheduler as an actor
 (`Automations`), looking every 30 s and starting each run through the
 same paths as a client's new agent or tab (`AutomationRunner`).

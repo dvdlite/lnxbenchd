@@ -97,6 +97,10 @@ public enum CompanionFeature {
     /// Files a part at a time (`ClientMessage.readFilePart`), so a video
     /// can play without all of it being sent first.
     public static let fileParts = "fileParts"
+    /// A session's terminal as it looks on the Mac, kept up to date while
+    /// watched (`ClientMessage.watchTerminal`), with keys pressed in it
+    /// from here (`ClientMessage.terminalInput`).
+    public static let terminal = "terminal"
 }
 
 /// A terminal theme's two main colors, which the rest of a theme is built
@@ -805,8 +809,15 @@ public enum ClientMessage: Codable, Sendable {
     case readFilePart(projectID: UUID, path: String, offset: Int, length: Int)
     /// The phone's push token, so the Mac can notify it.
     /// `sealed` is true when the phone can open sealed notifications
-    /// (see NotificationSeal); older phones leave it out.
-    case registerPush(token: String, sealed: Bool? = nil)
+    /// (see NotificationSeal); older phones leave it out. `service` is
+    /// which push service the token belongs to: nil for Apple's, or
+    /// `PushService.fcm`, only to a machine that offers
+    /// `CompanionFeature.fcmPush`.
+    case registerPush(token: String, sealed: Bool? = nil, service: String? = nil)
+    /// Stop sending to a push token: notifications were turned off, or this
+    /// machine is being unpaired. Only to one that offers
+    /// `CompanionFeature.pushUnregister`.
+    case unregisterPush(token: String)
     /// From phones before the dashboard: a Live Activity's push token for
     /// one session, and the token to start one. Macs now ignore both.
     case registerActivity(sessionID: UUID, token: String?)
@@ -965,6 +976,12 @@ public enum ClientMessage: Codable, Sendable {
     /// One of the pages an agent made as a file in this project, by its
     /// `ArtifactLink` address. Needs the artifactPages feature.
     case artifactPage(projectID: UUID, url: String)
+    /// Start and stop following a session's terminal screen
+    /// (`ServerMessage.terminal`). From Macs with the terminal feature.
+    case watchTerminal(sessionID: UUID)
+    case unwatchTerminal(sessionID: UUID)
+    /// Something typed, pasted, pressed or scrolled in a watched terminal.
+    case terminalInput(sessionID: UUID, input: TerminalInput)
 }
 
 /// Mac to phone.
@@ -1070,6 +1087,9 @@ public enum ServerMessage: Codable, Sendable {
     case pages([PageActivity])
     /// The page asked for with `ClientMessage.artifactPage`.
     case artifactPage(projectID: UUID, page: ArtifactPage)
+    /// A watched terminal's screen: all of it at first, then the rows that
+    /// changed.
+    case terminal(sessionID: UUID, update: TerminalScreenUpdate)
 }
 
 /// A past conversation, as Bench's Past Sessions popover lists it.
