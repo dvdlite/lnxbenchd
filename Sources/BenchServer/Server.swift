@@ -361,6 +361,10 @@ final actor Connection {
     private var device: String?
     private var features: Set<String> = []
     private var lastSnapshot: ProjectsSnapshot?
+    /// The newer ways of sending things its hello says it reads, out of
+    /// the ones lnxbenchd does: icons as a list, and only the projects
+    /// that changed. Compressed messages (`deflate`) aren't sent.
+    private var accepts: Set<String> = []
     private var lastIcons: [UUID: Data]?
     private var closing = false
     private var lastPlanUsage: PlanUsage?
@@ -445,14 +449,18 @@ final actor Connection {
         }
         guard let device else {
             // Nothing but hello until a token has checked out.
-            guard case .hello(let token, let name, _) = message else { return true }
-            return await hello(token: token, name: name)
+            guard case .hello(let token, let name, let accepts) = message else { return true }
+            return await hello(token: token, name: name, accepts: accepts ?? [])
         }
         switch message {
         case .hello:
             break
         case .ping:
             await send(.pong)
+        case .wantIcons(let ids):
+            let wanted = Set(ids)
+            let icons = await server.projects.icons.icons(for: server.projects.everyFolder())
+            await send(.someIcons(icons.filter { wanted.contains($0.key) }))
         case .features(let asked):
             features = Set(asked).intersection(server.offeredFeatures)
             if features.contains(CompanionFeature.automations) { await sendAutomations() }
@@ -935,7 +943,9 @@ final actor Connection {
         String(String(describing: message).prefix { $0 != "(" })
     }
 
-    private func hello(token: String, name: String) async -> Bool {
+    static let readable: Set<String> = [CompanionFeature.iconList, CompanionFeature.projectChanges]
+
+    private func hello(token: String, name: String, accepts: [String]) async -> Bool {
         // A throttled address only slows wrong tokens down: behind a proxy's
         // routing mesh every client shares one address, so refusing it would
         // lock paired devices out along with whoever guessed. Tokens are
@@ -953,6 +963,7 @@ final actor Connection {
             return false
         }
         self.device = device
+        self.accepts = Set(accepts).intersection(Self.readable)
         logger[metadataKey: "device"] = .string(device)
         logger.info("connected", metadata: ["says": .string(Self.printable(name))])
         await send(
@@ -960,9 +971,7 @@ final actor Connection {
                 macName: server.config.name, protocolVersion: companionProtocolVersion,
                 features: server.offeredFeatures, appVersion: "lnxbenchd \(LnxbenchdVersion.string)"))
         await sendIcons()
-        let snapshot = await server.projects.snapshot()
-        lastSnapshot = snapshot
-        await send(.projects(snapshot))
+        await sendProjects()
         return true
     }
 
@@ -1166,14 +1175,25 @@ final actor Connection {
         let icons = await server.projects.icons.icons(for: server.projects.everyFolder())
         guard !onlyIfChanged || icons != lastIcons else { return }
         lastIcons = icons
-        await send(.icons(icons))
+        if accepts.contains(CompanionFeature.iconList) {
+            // The device asks for the ones it doesn't have (`wantIcons`).
+            await send(.iconList(icons.mapValues(IconHash.of)))
+        } else {
+            await send(.icons(icons))
+        }
     }
 
     private func sendProjects(onlyIfChanged: Bool = false) async {
         let snapshot = await server.projects.snapshot()
         guard !onlyIfChanged || snapshot != lastSnapshot else { return }
+        let old = lastSnapshot
         lastSnapshot = snapshot
-        await send(.projects(snapshot))
+        // After the first whole list on this connection, only what changed.
+        if accepts.contains(CompanionFeature.projectChanges), let old, let update = ProjectsUpdate(from: old, to: snapshot) {
+            await send(.projectChanges(update))
+        } else {
+            await send(.projects(snapshot))
+        }
     }
 
     // MARK: Sending

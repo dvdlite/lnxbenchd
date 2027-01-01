@@ -103,6 +103,10 @@ happened"; lock screen dashboard updates can't be sealed (D-006).
 `push_relay = "off"` stops all of it. Not used: the offline prompt queue
 (for a Mac that sleeps) and Workbench's newer relay transport.
 
+Each connection keeps what it was last sent. An app whose hello accepts it
+gets only the projects that changed after the first whole list, and icons
+as a list of hashes it asks from; nothing is sent compressed (D-021).
+
 So a host needs no route into the client's network; a VPS works as long as
 the client can reach its name.
 

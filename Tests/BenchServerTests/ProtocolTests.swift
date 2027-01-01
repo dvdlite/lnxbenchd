@@ -470,6 +470,50 @@ import Testing
         #expect(snapshot.projects.contains { $0.path == other })
     }
 
+    /// A device whose hello accepts them gets icons as a list it asks
+    /// from, and after the first project list only what changed. It's
+    /// never sent compressed messages.
+    @Test func lessForDevicesThatReadIt() async throws {
+        let f = try fixture(configFile: true)
+        try FileManager.default.createDirectory(at: f.project.appendingPathComponent(".bench"), withIntermediateDirectories: true)
+        try Self.tinyPNG.write(to: f.project.appendingPathComponent(".bench/icon.png"))
+        let id = Projects.id(for: f.project.path)
+        let other = f.project.deletingLastPathComponent().appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let accepts = [CompanionFeature.iconList, CompanionFeature.deflate, CompanionFeature.projectChanges]
+        let result = try await talk(
+            f.server,
+            send: [
+                .hello(token: f.token, device: "x", accepts: accepts), .wantIcons([id]), .addProject(path: other.path),
+            ],
+            until: { if case .projectChanges = $0 { true } else { false } })
+        guard case .iconList(let hashes) = result.messages[1] else { Issue.record("expected an icon list"); return }
+        #expect(Array(hashes.keys) == [id])
+        guard case .projects(let first) = result.messages[2] else { Issue.record("expected a whole list first"); return }
+        let someIcons = result.messages.compactMap { if case .someIcons(let icons) = $0 { icons } else { nil } }
+        // What it asked for, matching the list's hash.
+        #expect(someIcons.count == 1 && someIcons.first?.keys.first == id)
+        #expect(someIcons.first?[id].map(IconHash.of) == hashes[id])
+        guard case .projectChanges(let update)? = result.messages.last else { Issue.record("expected a change"); return }
+        let now = try #require(update.applied(to: first))
+        #expect(Set(now.projects.map(\.path)) == [f.project.path, other.path])
+        #expect(update.projects.map(\.path) == [other.path])
+        // One whole list, the first; changes after it.
+        #expect(result.messages.filter { if case .projects = $0 { true } else { false } }.count == 1)
+    }
+
+    /// An older app, without `accepts`, gets everything whole as before.
+    @Test func olderAppsGetTheWholeList() async throws {
+        let f = try fixture(configFile: true)
+        let other = f.project.deletingLastPathComponent().appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let result = try await talk(
+            f.server, send: [.hello(token: f.token, device: "x"), .addProject(path: other.path)],
+            until: { if case .projects(let list) = $0 { list.projects.count == 2 } else { false } })
+        #expect(!result.messages.contains { if case .projectChanges = $0 { true } else { false } })
+        #expect(!result.messages.contains { if case .iconList = $0 { true } else { false } })
+    }
+
     @Test func withoutAConfigFileProjectsCantBeAdded() throws {
         let f = try fixture()
         #expect(!f.server.offeredFeatures.contains(CompanionFeature.addProject))

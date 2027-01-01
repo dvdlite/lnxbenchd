@@ -250,3 +250,19 @@ From Workbench 0.21, asked for by the maintainer:
 - **Not offered: `fcmPush`** (notifications for Android phones through
   Firebase). Its app isn't out yet, and nobody here uses one. A
   `registerPush` naming another service than Apple's is ignored.
+
+## D-021 Sending the apps less — DECIDED 2026-12-31
+From Workbench 0.22, asked for by the maintainer. An app says in its hello
+(`accepts`) which newer ways of sending it reads:
+- **`projectChanges`:** after the first whole project list on a
+  connection, only the projects that changed (upstream's `ProjectsUpdate`).
+  With agents working the list changes about once a second, nearly always
+  in one project, so this is most of what a phone was sent.
+- **`iconList`:** icons as a list of hashes; the app keeps them and asks
+  (`wantIcons`) only for ones it doesn't have.
+- **Not sent: `deflate`** (compressed messages). It needs zlib built into
+  the static binaries, and upstream's own Linux host doesn't compress
+  either. Apps tell packed messages from plain ones, so sending plain ones
+  is always fine.
+
+Older apps, without `accepts`, get everything whole as before.
