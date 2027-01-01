@@ -57,6 +57,19 @@ struct RepoTests {
         #expect(Set(changes.branches ?? []).isSuperset(of: ["main", "feat"]))
     }
 
+    /// The remote's HEAD names the default branch, so the apps can point
+    /// out a project that's moved off it.
+    @Test func theDefaultBranch() async throws {
+        _ = try await makeRepo()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(await Git.defaultBranch(at: repo) == nil)
+        await git("update-ref", "refs/remotes/origin/trunk", "HEAD")
+        await git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        #expect(await Git.defaultBranch(at: repo) == "trunk")
+        #expect(NotableBranch.pick("feat", base: await Git.defaultBranch(at: repo)) == "feat")
+        #expect(NotableBranch.pick("trunk", base: await Git.defaultBranch(at: repo)) == nil)
+    }
+
     @Test func diffsOnlyForChangesThatAreThere() async throws {
         let repos = try await makeRepo()
         defer { try? FileManager.default.removeItem(at: root) }

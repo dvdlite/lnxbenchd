@@ -214,6 +214,7 @@ public struct Projects: Sendable {
                     branch: git?.branch,
                     activity: Self.activity(of: tabs),
                     sessions: tabs,
+                    defaultBranch: git == nil ? nil : await Git.defaultBranch(at: project.path),
                     shortcuts: await companionShortcuts(project.path, root: project),
                     isGit: git != nil,
                     hasCustomName: project.name != nil && project.name != folder,
@@ -360,6 +361,14 @@ enum Git {
         // when HEAD is detached.
         let branch = await run(["-C", path, "symbolic-ref", "--short", "-q", "HEAD"])
         return Info(branch: branch, topLevel: topLevel)
+    }
+
+    /// The branch the remote's HEAD names, like "main" for "origin/main",
+    /// so the apps can point out a project that's on another one. Nil
+    /// without a remote HEAD; the apps then take main and master.
+    static func defaultBranch(at path: String) async -> String? {
+        await run(["-C", path, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
+            .map { NotableBranch.withoutRemote($0) }
     }
 
     /// Runs git and returns its trimmed output, or nil when it fails.

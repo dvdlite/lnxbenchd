@@ -445,7 +445,7 @@ final actor Connection {
         }
         guard let device else {
             // Nothing but hello until a token has checked out.
-            guard case .hello(let token, let name) = message else { return true }
+            guard case .hello(let token, let name, _) = message else { return true }
             return await hello(token: token, name: name)
         }
         switch message {

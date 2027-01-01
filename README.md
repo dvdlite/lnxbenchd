@@ -41,7 +41,7 @@ the official one, it installs with one command, it sets up Tailscale Serve
 for you, and it can connect through Workbench's relay with no open port.
 
 The two grew separately, from the same Workbench code. As of Workbench
-0.21, lnxbenchd also has:
+0.22, lnxbenchd also has:
 
 - the Changes panel, diffs and code review, and browsing and editing files
 - agents on their own branches (worktrees)

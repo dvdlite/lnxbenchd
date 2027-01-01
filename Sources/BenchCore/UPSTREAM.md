@@ -6,8 +6,8 @@ Birchler; the licence is in `Licenses/workbench.txt`. Upstream's
 files carry no per-file headers.
 
 - Upstream: https://github.com/mattbirchler/workbench
-- Upstream commit: 2c2c85f37c26dddd5f11d371dbafd602c86e0858 (2026-12-29, v0.21-90, iPhone 1.4.2-108)
-- Copied on: 2026-11-25; updated 2026-11-26, 2026-12-15, 2026-12-23, 2026-12-28 and 2026-12-30
+- Upstream commit: 19b63f840c641d0a846d2f5cde34b07f51a763a6 (2026-12-31, v0.22-91+3, iPhone 1.4.3-110)
+- Copied on: 2026-11-25; updated 2026-11-26, 2026-12-15, 2026-12-23, 2026-12-28, 2026-12-30 and 2026-12-31
   (upstream changes merged three ways into the copies, new files copied)
 
 `make drift` lists what upstream changed in these files since that commit.
@@ -36,6 +36,8 @@ Not copied:
 | `MarkdownOffScreen.swift` | Upstream's `MarkdownPlain` and `MarkdownLead` for builds without SwiftUI; BenchCore has its own (`MarkdownText.swift`, `plainWords`) |
 | `ChangesRecap.swift`, `CommitMark.swift`, `WorktreeMoves.swift` | For the apps' views: the Changes summary, the commit animation, worktree agents coming and going |
 | `FirebaseMessage.swift` | Notifications for Android phones through Firebase, not offered (D-020) |
+| `SimulatorCommand.swift`, `SimulatorTurns.swift` | Agents taking turns with iOS simulators and Android emulators, on the Mac |
+| `PackedFrame.swift` | Compressed messages (`CompanionFeature.deflate`); it uses Apple's `Compression` and does nothing without it, as on upstream's own Linux host |
 
 Changed (every change is a Linux build fix; behaviour is unchanged):
 
@@ -78,7 +80,8 @@ Not copied: they test `UI/` code or files that weren't copied.
 `UsagePaceTests`, `ChatComposerLayoutTests`, `ChatMotionTests`,
 `IconMotionTests`, `LinkSiteTests`, `RemoteFileLoaderTests`,
 `StartingLoopTests`, `SweepShapeTests`, `FirebaseMessageTests`, `ProseClickTests`,
-`WorktreeMovesTests`. `TerminalPanelsTests` neither: `TerminalPanels` is in
+`WorktreeMovesTests`, `IconListTests` (the client's icon cache), `OnlyCompactedTests` (`AgentState`, see
+`Sources/BenchServer/Upstream/UPSTREAM.md`), `PackedFrameTests`, `SimulatorTurnsTests`. `TerminalPanelsTests` neither: `TerminalPanels` is in
 BenchServer, and lnxbenchd's tests drive it against a real tmux tab
 (`SessionTests`), with its screens in `ClaudeTerminalDriver`'s own.
 
@@ -99,5 +102,6 @@ Changed. Each change is marked in the file with a `// lnxbenchd:` comment:
 | `DashboardActivityTests` | `widgetSnapshotKnowsWhenItLooksTheSameAndWhenItIsOld` sits in `#if canImport(Security)` (WidgetSnapshot isn't copied) |
 | `BenchCommandTests` | `readmeMentionsEveryCommand` sits in `#if false`, because it reads upstream's own README |
 | `MarkdownPlainTests` | A suite of lnxbenchd's own at the end, for `MarkdownText.plainWords` |
+| `ProjectsUpdateTests` | `theClientShowsTheNewList` left out: it drives `CompanionClient` (in `UI/`) |
 
 Result on Linux (Swift 6.4.3, x86_64): 575 tests in 62 suites pass.
